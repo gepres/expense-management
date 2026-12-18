@@ -6,7 +6,9 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  globalIgnores(['dist']),
+  // dev-dist: service worker generado por vite-plugin-pwa en dev.
+  // .firebase: caché y carpetas temporales de despliegue de Firebase CLI.
+  globalIgnores(['dist', 'dev-dist', '.firebase']),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
