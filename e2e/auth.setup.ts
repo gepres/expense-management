@@ -7,9 +7,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /**
  * Setup global de autenticación. Se ejecuta UNA vez antes de cualquier
- * suite y guarda el storageState (cookies + localStorage) en
- * `e2e/.auth/user.json`. Cada proyecto del config lo carga vía
- * `use.storageState`.
+ * suite y guarda la sesión de Firebase, incluido IndexedDB, en
+ * `e2e/.auth/user.json`. Solo Cuentas y Presupuestos la reutilizan.
  *
  * Requiere `TEST_EMAIL` y `TEST_PASSWORD` en `.env.test`.
  *
@@ -38,9 +37,9 @@ setup('authenticate', async ({ page }) => {
   await page.locator('button[type="submit"]').click();
 
   // Esperar redirect al dashboard
-  await page.waitForURL(/\/dashboard/, { timeout: 15_000 });
-  await expect(page.locator('h1')).toContainText(/hola/i, { timeout: 10_000 });
+  await expect(page).toHaveURL('/', { timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: /^Hola,/i })).toBeVisible();
 
   // Guardar el state autenticado
-  await page.context().storageState({ path: authFile });
+  await page.context().storageState({ path: authFile, indexedDB: true });
 });

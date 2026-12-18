@@ -1,14 +1,10 @@
-import { test, expect } from '@playwright/test';
-import * as dotenv from 'dotenv';
+import { test, expect, type Page } from '@playwright/test';
 
 /**
  * Tests E2E para funcionalidades que requieren autenticación
  * Cada test hace login inline para máxima confiabilidad
  */
 
-// Cargar credenciales
-// Cargar credenciales
-// dotenv.config loaded via globalSetup
 const TEST_EMAIL = process.env.TEST_EMAIL || '';
 const TEST_PASSWORD = process.env.TEST_PASSWORD || '';
 
@@ -16,17 +12,14 @@ const TEST_PASSWORD = process.env.TEST_PASSWORD || '';
 /**
  * Helper: Login directo en el test
  */
-async function doLogin(page: any) {
+async function doLogin(page: Page) {
   await page.goto('/login');
   await page.fill('input[type="email"]', TEST_EMAIL);
   await page.fill('input[type="password"]', TEST_PASSWORD);
   await page.click('button[type="submit"]');
 
-  // Esperar redirección
-  await page.waitForURL(/\/(dashboard)?/, { timeout: 10000 });
-
-  // Esperar que Firebase guarde el estado
-  await page.waitForTimeout(2000);
+  await expect(page).toHaveURL('/');
+  await expect(page.getByRole('heading', { name: /^Hola,/i })).toBeVisible();
 }
 
 test.describe('Dashboard Autenticado', () => {
@@ -34,14 +27,8 @@ test.describe('Dashboard Autenticado', () => {
     // Login
     await doLogin(page);
 
-    // Navegar al dashboard (o raíz)
-    await page.goto('/dashboard');
-
-    // Verificar que NO redirige a login (puede estar en / o /dashboard)
-    const currentUrl = page.url();
-    const isAuthenticated = currentUrl.includes('/dashboard') || currentUrl.endsWith('/') || currentUrl.endsWith('/gastos');
-
-    expect(isAuthenticated).toBeTruthy();
+    await page.reload();
+    await expect(page.getByRole('heading', { name: /^Hola,/i })).toBeVisible();
 
     console.log('✅ Usuario autenticado correctamente y accedió al dashboard');
   });
@@ -50,11 +37,7 @@ test.describe('Dashboard Autenticado', () => {
     // Login
     await doLogin(page);
 
-    await page.goto('/dashboard');
-
-    // Verificar que hay contenido
-    const hasContent = await page.locator('body').textContent();
-    expect(hasContent).toBeTruthy();
+    await expect(page.getByRole('main')).toContainText(/saldo|cuenta|gasto/i);
 
     console.log('✅ Dashboard tiene contenido');
   });
@@ -98,7 +81,8 @@ test.describe('Dashboard Autenticado', () => {
   test('debe poder cerrar sesión', async ({ page, isMobile }) => {
     // Login
     await doLogin(page);
-    await page.goto('/dashboard');
+    // El aviso del emulador permanece visible, pero no bloquea el menú inferior.
+    await page.addStyleTag({ content: '.firebase-emulator-warning { pointer-events: none; }' });
     
     // Determine expected button ID based on viewport
     const logoutBtnId = isMobile ? 'mobile-logout-button' : 'desktop-logout-button';
@@ -119,7 +103,9 @@ test.describe('Dashboard Autenticado', () => {
     await logoutButton.click();
 
     // Verify redirect
-    await page.waitForURL(/\/(login)?/, { timeout: 10000 });
+    await expect(page.locator('a[href="/login"]').first()).toBeVisible();
+    await page.goto('/cuentas');
+    await expect(page).toHaveURL(/\/login$/);
     console.log('✅ Cerró sesión correctamente');
   });
 });
