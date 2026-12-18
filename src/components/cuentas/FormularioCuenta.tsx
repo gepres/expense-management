@@ -33,6 +33,8 @@ import { useAccountsContext } from '@context/AccountsContext';
 import { useConfig } from '@context/ConfigContext';
 import {
   ACCOUNT_TYPES,
+  CARD_TYPE_LABELS,
+  type CardType,
   ACCOUNT_TYPE_LABELS,
   ACCOUNT_TYPE_ICONS,
   BANCOS_PERU,
@@ -71,6 +73,7 @@ const DEFAULT_COLORS = [
 interface FormState {
   name: string;
   type: AccountType;
+  cardType: CardType | '';
   bank: string;
   bankCustom: string; // si elige "Otro"
   currency: string;
@@ -91,6 +94,7 @@ interface FormState {
 const INITIAL: FormState = {
   name: '',
   type: 'bank',
+  cardType: '',
   bank: '',
   bankCustom: '',
   currency: 'PEN',
@@ -147,6 +151,7 @@ export default function FormularioCuenta() {
     setForm({
       name: acc.name,
       type: acc.type,
+      cardType: acc.cardType ?? '',
       bank: isPredefinedBank ? (acc.bank ?? '') : acc.bank ? 'Otro' : '',
       bankCustom: !isPredefinedBank ? acc.bank ?? '' : '',
       currency: acc.currency,
@@ -210,6 +215,9 @@ export default function FormularioCuenta() {
 
   const isBankType = form.type === 'bank' || form.type === 'savings';
   const isCardType = form.type === 'card';
+  const showCardType = isCardType || form.type === 'bank';
+  const cardType = showCardType && form.cardType ? form.cardType : undefined;
+  const showLimit = cardType === 'credit' || (isCardType && !cardType);
   // Tipos que pueden tener datos de tarjeta asociados: tanto las tarjetas
   // de crédito como las cuentas bancarias (que vienen con tarjeta de débito).
   const supportsCardData = isCardType || isBankType;
@@ -309,6 +317,11 @@ export default function FormularioCuenta() {
     const initialBankBalance = parseFloat(form.initialBankBalance) || 0;
     const initialCashBalance = parseFloat(form.initialCashBalance) || 0;
     const bankName = form.bank === 'Otro' ? form.bankCustom.trim() : form.bank;
+    const limit = showLimit && form.creditLimit.trim() ? Number(form.creditLimit) : undefined;
+    if (limit !== undefined && (!Number.isFinite(limit) || limit < 0 || !/^\d+(\.\d{1,2})?$/.test(form.creditLimit))) {
+      toast.error('El límite debe ser un importe no negativo con hasta dos decimales.');
+      return;
+    }
 
     setLoading(true);
 
@@ -324,7 +337,8 @@ export default function FormularioCuenta() {
           color: form.color,
           includeInTotal: form.includeInTotal,
           isDefault: form.isDefault,
-          creditLimit: isCardType && form.creditLimit ? parseFloat(form.creditLimit) : undefined,
+          cardType: cardType ?? null,
+          creditLimit: limit ?? null,
         };
         if (cardData !== undefined) dto.cardData = cardData ?? undefined;
         const result = await actualizar(id, dto);
@@ -344,8 +358,8 @@ export default function FormularioCuenta() {
           initialCashBalance,
           includeInTotal: form.includeInTotal,
           isDefault: form.isDefault,
-          creditLimit:
-            isCardType && form.creditLimit ? parseFloat(form.creditLimit) : undefined,
+          cardType,
+          creditLimit: limit,
         };
         if (cardData) dto.cardData = cardData;
         const result = await crear(dto);
@@ -413,6 +427,7 @@ export default function FormularioCuenta() {
 
           <InputRow label="Tipo" icon={Wallet} iconColor="bg-purple-500/10">
             <Select
+              aria-label="Tipo de cuenta"
               variant="ios"
               value={form.type}
               onChange={(e) => update('type', e.target.value as AccountType)}
@@ -424,6 +439,42 @@ export default function FormularioCuenta() {
               ))}
             </Select>
           </InputRow>
+
+          {showCardType && (
+            <div className="space-y-2">
+              <InputRow
+                label="Tipo de tarjeta"
+                icon={CreditCard}
+                iconColor="bg-blue-500/10"
+                help={{
+                  id: 'card-type-help',
+                  content: (
+                    <>
+                      Opcional. <strong>Débito</strong> usa el dinero de tu cuenta. <strong>Crédito</strong> usa una línea
+                      que pagas después. WhatsApp usa este dato cuando escribes «tarjeta».
+                    </>
+                  ),
+                }}
+              >
+                <Select
+                  variant="ios"
+                  aria-label="Tipo de tarjeta (opcional)"
+                  aria-describedby="card-type-help"
+                  value={form.cardType}
+                  onChange={(e) => update('cardType', e.target.value as FormState['cardType'])}
+                >
+                  <option value="">Sin especificar</option>
+                  <option value="debit">{CARD_TYPE_LABELS.debit}</option>
+                  <option value="credit">{CARD_TYPE_LABELS.credit}</option>
+                </Select>
+              </InputRow>
+              {cardType === 'debit' && form.creditLimit && (
+                <p className="text-xs text-amber-700 dark:text-amber-300 sm:pl-10">
+                  Al guardar como débito se quitará el límite de crédito.
+                </p>
+              )}
+            </div>
+          )}
 
           {isBankType && (
             <>
@@ -478,7 +529,7 @@ export default function FormularioCuenta() {
           title="Saldos iniciales"
           description={
             isEdit
-              ? 'Los saldos actuales se calculan automáticamente desde gastos y movimientos. Los saldos de apertura no se modifican desde aquí.'
+              ? 'La apertura se conserva. Si el saldo ya no coincide, abre «Conciliar saldo» en el detalle de la cuenta.'
               : 'Cuánto hay HOY en la cuenta bancaria y cuánto ya retiraste y aún tienes en efectivo.'
           }
         >
@@ -506,11 +557,13 @@ export default function FormularioCuenta() {
             />
           </InputRow>
 
-          {isCardType && (
+          {showLimit && (
             <InputRow label="Límite de crédito" icon={AlertTriangle} iconColor="bg-amber-500/10">
               <Input
                 variant="ios"
                 type="number"
+                aria-label="Límite de crédito"
+                min="0"
                 step="0.01"
                 value={form.creditLimit}
                 onChange={(e) => update('creditLimit', e.target.value)}
@@ -526,7 +579,7 @@ export default function FormularioCuenta() {
             title={
               isCardType
                 ? 'Datos de tarjeta (opcional)'
-                : 'Tarjeta de débito asociada (opcional)'
+                : 'Tarjeta asociada (opcional)'
             }
             description="Guarda los datos para tenerlos siempre a mano. El número se cifra antes de subirlo. NUNCA almacenamos el CVC."
           >

@@ -390,7 +390,7 @@ export default function DiagnosticoTab() {
             <div className="bg-card border border-border rounded-xl p-5 mt-5">
               <h4 className="text-sm font-bold text-foreground mb-4 flex items-center gap-2">
                 <Repeat className="h-4 w-4 text-amber-500" />
-                Cron de programados · {fmt(ejec.total)} ejecuciones
+                Historial de programados · {fmt(ejec.total)} ejecuciones
               </h4>
               <div className="space-y-2.5">
                 <Bar

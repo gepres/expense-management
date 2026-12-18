@@ -69,7 +69,7 @@ export default function DistribucionMesWidget({ account }: DistribucionMesWidget
     // gastos no es dependencia directa pero refrescamos cuando cambian para
     // mantener "gastado" actualizado tras crear/editar/borrar.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [account.id, mesActual, gastos.length]);
+  }, [account.id, account.bankBalance, account.cashBalance, mesActual, gastos.length]);
 
   // Mapear gastos del mes por categoría (incluso para categorías sin bucket)
   const gastosPorCategoriaMes = (() => {

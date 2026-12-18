@@ -10,11 +10,14 @@ export interface VoiceExpenseData {
   descripcion: string;
   metodoPago?: string;
   fecha?: string;
+  hora?: string;
   confidence: number;
 }
 
 /** Mapea la respuesta del backend (puede variar nombres) a VoiceExpenseData. */
-function mapExpenseResponse(rawData: any): VoiceExpenseData {
+export function mapExpenseResponse(rawData: Record<string, any>): VoiceExpenseData {
+  const percent = Number(rawData.confidence ?? rawData.confianza ?? 0);
+  const clock = rawData.hora ?? rawData.time;
   const mappedData: VoiceExpenseData = {
     monto: rawData.monto || rawData.amount || 0,
     moneda: rawData.moneda || rawData.currency || 'PEN',
@@ -25,9 +28,11 @@ function mapExpenseResponse(rawData: any): VoiceExpenseData {
     metodoPago:
       rawData.metodoPago || rawData.paymentMethod || rawData.payment_method,
     fecha: rawData.fecha || rawData.date,
-    confidence: rawData.confidence || rawData.confianza || 0,
+    hora: typeof clock==='string' && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(clock) ? clock.slice(0,5) : undefined,
+    confidence: Number.isFinite(percent) && percent >= 0 && percent <= 100
+      ? (rawData.confidenceScale === 100 || percent > 1 ? percent / 100 : percent) : 0,
   };
-  console.log('✅ Datos mapeados:', mappedData);
+
   return mappedData;
 }
 
@@ -71,12 +76,12 @@ export const VoiceService = {
     }
 
     const rawData = await response.json();
-    console.log('📝 Respuesta del backend (voz):', rawData);
+
     return mapExpenseResponse(rawData);
   },
 
   /**
-   * Envía el audio grabado; el backend transcribe (Whisper server-side) y
+   * Envía el audio grabado; el backend transcribe (GPT-Transcribe) y
    * devuelve el gasto ya clasificado contra la taxonomía del usuario.
    */
   async processAudioExpense(audio: Blob): Promise<VoiceExpenseData> {
@@ -109,7 +114,7 @@ export const VoiceService = {
     }
 
     const rawData = await response.json();
-    console.log('🎙️ Respuesta del backend (audio):', rawData);
+
     return mapExpenseResponse(rawData);
   },
 };

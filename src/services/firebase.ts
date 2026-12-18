@@ -5,6 +5,7 @@
 import { initializeApp } from 'firebase/app';
 import type { FirebaseApp } from 'firebase/app';
 import {
+  connectAuthEmulator,
   getAuth,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -16,6 +17,7 @@ import {
 } from 'firebase/auth';
 import type { Auth, User } from 'firebase/auth';
 import {
+  connectFirestoreEmulator,
   getFirestore,
   collection,
   doc,
@@ -29,7 +31,7 @@ import {
   setDoc,
 } from 'firebase/firestore';
 import type { Firestore } from 'firebase/firestore';
-import { getStorage } from 'firebase/storage';
+import { connectStorageEmulator, getStorage } from 'firebase/storage';
 import type { FirebaseStorage } from 'firebase/storage';
 import type {
   Usuario,
@@ -94,6 +96,11 @@ try {
   auth = getAuth(app);
   db = getFirestore(app);
   storage = getStorage(app);
+  if (import.meta.env.MODE === 'whatsapp-test') {
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099');
+    connectFirestoreEmulator(db, '127.0.0.1', 8080);
+    connectStorageEmulator(storage, '127.0.0.1', 9199);
+  }
   console.log('✅ Firebase inicializado correctamente');
 } catch (error) {
   console.error('❌ Error inicializando Firebase:', error);
@@ -227,13 +234,16 @@ export const firestoreToUsuario = (
   id: string,
   data: UsuarioFirestore
 ): Usuario => {
+  const useMeta = !!import.meta.env.VITE_WHATSAPP_BOT_NUMBER?.trim();
+  const phone = useMeta ? data.whatsappMetaPhone : data.whatsappPhone;
+  const linkedAt = useMeta ? data.whatsappMetaLinkedAt : data.whatsappLinkedAt;
   return {
     id,
     email: data.email,
     nombre: data.nombre,
     photoURL: data.photoURL,
-    whatsappPhone: data.whatsappPhone,
-    whatsappLinkedAt: data.whatsappLinkedAt ? timestampToDate(data.whatsappLinkedAt) : undefined,
+    whatsappPhone: phone ?? undefined,
+    whatsappLinkedAt: linkedAt ? timestampToDate(linkedAt) : undefined,
     role: data.role || 'standard',
     proRequestStatus: data.proRequestStatus || 'none',
     promoExpiresAt: data.promoExpiresAt

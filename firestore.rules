@@ -227,10 +227,27 @@ service cloud.firestore {
     // ========================================================================
 
     match /accounts/{accountId} {
+      function validCardType() {
+        let account = request.resource.data;
+        let kind = account.get('cardType', null);
+        let type = account.get('type', '');
+        let limit = account.get('creditLimit', null);
+        return (kind == null || (type in ['bank', 'card'] && kind in ['debit', 'credit'])) &&
+          (limit == null || ((kind == 'credit' || (type == 'card' && kind == null)) &&
+            limit is number && limit >= 0));
+      }
       allow read: if ownsResource();
-      allow create: if ownsRequest();
-      allow update: if ownsResource() && ownsRequest();
-      allow delete: if ownsResource();
+      // El desfase de conciliación solo se calcula en la transacción de la API.
+      allow create: if ownsRequest() && validCardType() && !('reconciliation' in request.resource.data);
+      allow update: if ownsResource() && ownsRequest() &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['type', 'cardType', 'creditLimit']) ||
+          validCardType()) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['reconciliation']);
+      // La API elimina también el historial al borrar definitivamente la cuenta.
+      allow delete: if ownsResource() && !('reconciliation' in resource.data);
+      match /reconciliations/{entryId} {
+        allow read, write: if false;
+      }
     }
 
     // ========================================================================
@@ -263,6 +280,12 @@ service cloud.firestore {
     // (Admin SDK bypassa estas reglas). Esto evita que un cliente cree una
     // programación con próximaEjecucion manipulada o salte validaciones.
     // ========================================================================
+
+    // Estado agregado del último ciclo, publicado por la API.
+    match /programadosControl/ultimoCiclo {
+      allow get: if isAdmin();
+      allow list, write: if false;
+    }
 
     match /gastosProgramados/{programadoId} {
       allow read: if ownsResource();
@@ -358,9 +381,21 @@ service cloud.firestore {
     }
 
     // ========================================================================
-    // WHATSAPP QUEUE — solo Cloud Functions (Twilio webhook)
-    // Ningún cliente debe leer ni escribir
+    // WHATSAPP — cola y propuestas privadas de las funciones de Meta y Twilio.
+    // Administración solo puede consultar las sugerencias y cambiar su estado.
     // ========================================================================
+
+    match /whatsapp_actions/{actionId} {
+      allow read, write: if false;
+    }
+
+    match /whatsapp_feedback/{reportId} {
+      allow read: if isAdmin();
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['open', 'reviewing', 'resolved'];
+      allow create, delete: if false;
+    }
 
     match /whatsapp_queue/{queueId} {
       allow read, write: if false;

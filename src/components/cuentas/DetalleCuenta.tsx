@@ -3,7 +3,7 @@
  *
  * Muestra:
  *  - Cabecera con icono, saldo, moneda, banco.
- *  - Acciones: Editar, Transferir, Recalcular saldo, Archivar/Activar, Eliminar.
+ *  - Acciones: Editar, Transferir, Conciliar saldo, Archivar/Activar, Eliminar.
  *  - Historial unificado: gastos asociados + transfers in/out.
  */
 
@@ -37,6 +37,8 @@ import { useGastos } from '@hooks/useGastos';
 import { useTransfers } from '@hooks/useTransfers';
 import { useCashMovements } from '@hooks/useCashMovements';
 import AccountIcon from './AccountIcon';
+import ReconcileBalance, { ReconcilePocket } from './ReconcileBalance';
+import ReconciliationHistory from './ReconciliationHistory';
 import TransferModal from './TransferModal';
 import WithdrawModal from './WithdrawModal';
 import IncomeModal from './IncomeModal';
@@ -44,7 +46,7 @@ import DistribucionMesWidget from './DistribucionMesWidget';
 import Button from '@components/common/Button';
 import CustomLoader from '@components/common/CustomLoader';
 import ConfirmationModal from '@components/common/ConfirmationModal';
-import { ACCOUNT_TYPE_LABELS, getAccountTotalBalance } from '@app-types';
+import { ACCOUNT_TYPE_LABELS, CARD_TYPE_LABELS, getAccountTotalBalance } from '@app-types';
 import type { CashMovementType } from '@app-types';
 import { formatearFechaCorta } from '@utils/formatters';
 
@@ -254,6 +256,7 @@ export default function DetalleCuenta() {
       <div className="flex items-center gap-3">
         <button
           type="button"
+          aria-label="Volver a cuentas"
           onClick={() => navigate('/cuentas')}
           className="p-2 hover:bg-muted rounded-full transition-colors"
         >
@@ -263,79 +266,81 @@ export default function DetalleCuenta() {
       </div>
 
       {/* Card principal */}
-      <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
-        <div className="flex items-start gap-4">
+      <div className="account-summary bg-card border border-border rounded-2xl p-4 sm:p-6 shadow-sm">
+        <div className="flex items-start gap-3 sm:gap-4">
           <AccountIcon account={account} size="lg" />
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-2xl font-bold truncate">{account.name}</h2>
               {account.isDefault && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
-                  <Star className="h-3 w-3 fill-current" /> Default
+                  <Star className="h-3 w-3 fill-current" aria-hidden="true" /> Principal
                 </span>
               )}
               {account.status === 'archived' && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-muted text-muted-foreground">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-full bg-muted text-foreground">
                   <Archive className="h-3 w-3" /> Archivada
                 </span>
               )}
             </div>
-            <p className="text-sm text-muted-foreground mt-0.5">
+            <p className="text-sm text-foreground/80 mt-0.5">
               {ACCOUNT_TYPE_LABELS[account.type]}
+              {account.cardType && ` · ${CARD_TYPE_LABELS[account.cardType]}`}
               {account.bank ? ` · ${account.bank}` : ''} · {account.currency}
             </p>
-            <p
-              className={`mt-4 text-4xl font-bold ${
-                positive ? 'text-foreground' : 'text-destructive'
-              }`}
-            >
-              {formatBalance(totalBalance, account.currency)}
-            </p>
-            <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
-              <div className="bg-muted/40 rounded-lg p-2">
-                <p className="text-muted-foreground inline-flex items-center gap-1.5">
-                  <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  En banco
-                </p>
-                <p
-                  className={`font-bold ${
-                    account.bankBalance < 0 ? 'text-destructive' : 'text-foreground'
-                  }`}
-                >
-                  {formatBalance(account.bankBalance, account.currency)}
-                </p>
-              </div>
-              <div className="bg-muted/40 rounded-lg p-2">
-                <p className="text-muted-foreground inline-flex items-center gap-1.5">
-                  <Banknote className="h-3.5 w-3.5" aria-hidden="true" />
-                  En efectivo
-                </p>
-                <p
-                  className={`font-bold ${
-                    account.cashBalance < 0 ? 'text-destructive' : 'text-foreground'
-                  }`}
-                >
-                  {formatBalance(account.cashBalance, account.currency)}
-                </p>
-              </div>
-            </div>
-            {!account.includeInTotal && (
-              <p className="text-xs text-muted-foreground mt-1">
-                ⓘ No suma al patrimonio total
-              </p>
-            )}
-            {account.type === 'card' && account.creditLimit !== undefined && (
-              <p className="text-xs text-muted-foreground mt-1">
-                Límite de crédito: {formatBalance(account.creditLimit, account.currency)}
-              </p>
-            )}
           </div>
         </div>
+        <p
+          className={`mt-4 text-3xl sm:text-4xl font-bold tabular-nums [overflow-wrap:anywhere] ${
+            positive ? 'text-foreground' : 'text-destructive'
+          }`}
+        >
+          {formatBalance(totalBalance, account.currency)}
+        </p>
+        <div className="mt-3 grid grid-cols-2 gap-2 text-xs [overflow-wrap:anywhere]">
+          <div className="bg-muted/40 rounded-lg p-2">
+            <p className="text-foreground/80 inline-flex items-center gap-1.5">
+              <Building2 className="h-3.5 w-3.5" aria-hidden="true" />
+              En banco
+            </p>
+            <p
+              className={`font-bold ${
+                account.bankBalance < 0 ? 'text-destructive' : 'text-foreground'
+              }`}
+            >
+              {formatBalance(account.bankBalance, account.currency)}
+            </p>
+          </div>
+          <div className="bg-muted/40 rounded-lg p-2">
+            <p className="text-foreground/80 inline-flex items-center gap-1.5">
+              <Banknote className="h-3.5 w-3.5" aria-hidden="true" />
+              En efectivo
+            </p>
+            <p
+              className={`font-bold ${
+                account.cashBalance < 0 ? 'text-destructive' : 'text-foreground'
+              }`}
+            >
+              {formatBalance(account.cashBalance, account.currency)}
+            </p>
+          </div>
+        </div>
+        {!account.includeInTotal && (
+          <p className="text-xs text-muted-foreground mt-1">
+            ⓘ No suma al patrimonio total
+          </p>
+        )}
+        {(account.cardType === 'credit' || (account.type === 'card' && !account.cardType)) && account.creditLimit !== undefined && (
+          <p className="text-xs text-muted-foreground mt-1">
+            Límite de crédito: {formatBalance(account.creditLimit, account.currency)}
+          </p>
+        )}
 
         {/* Acciones */}
-        <div className="mt-6 grid grid-cols-2 md:grid-cols-3 gap-2">
+        <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-3 [&>button]:min-h-11 [&>button]:px-2">
           <Button
             variant="success"
+            className="!bg-green-700 hover:!bg-green-800"
             icon={TrendingUp}
             onClick={() => setIncomeOpen(true)}
             disabled={account.status === 'archived'}
@@ -373,16 +378,19 @@ export default function DetalleCuenta() {
           >
             Transferir
           </Button>
-          <Link to={`/cuentas/editar/${account.id}`}>
-            <Button variant="secondary" icon={Edit2} fullWidth>
-              Editar
-            </Button>
+          <Link
+            to={`/cuentas/editar/${account.id}`}
+            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-muted px-2 py-2 text-sm font-semibold text-foreground transition-colors hover:bg-muted/80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            <Edit2 aria-hidden="true" className="h-4 w-4" />
+            Editar
           </Link>
           {/* Botón Recalcular desactivado: el saldo se mantiene consistente
               automáticamente vía transacciones backend. Solo necesario para
               casos de migración o inconsistencia detectada (no UI actualmente). */}
           <Button
             variant={account.status === 'archived' ? 'success' : 'secondary'}
+            className={account.status === 'archived' ? '!bg-green-700 hover:!bg-green-800' : ''}
             icon={account.status === 'archived' ? ArchiveRestore : Archive}
             onClick={handleToggleArchive}
           >
@@ -390,6 +398,30 @@ export default function DetalleCuenta() {
           </Button>
         </div>
 
+        <section aria-labelledby="reconciliation-heading" className="mt-5 border-t border-border pt-4">
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <h3 id="reconciliation-heading" className="text-sm font-semibold">
+              Conciliación
+            </h3>
+            {account.reconciliation && (
+              <p className="text-xs text-foreground/80">
+                Última<span className="sr-only"> conciliación</span> ·{' '}
+                <time dateTime={account.reconciliation.at}>
+                  {new Date(account.reconciliation.at).toLocaleDateString('es-PE', {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
+                </time>
+              </p>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
+            <ReconcileBalance account={account} grouped />
+            <ReconcilePocket accounts={[account]} grouped />
+            <ReconciliationHistory account={account} />
+          </div>
+        </section>
       </div>
 
       {/* Distribución del mes (cuenta = presupuesto) */}
@@ -550,8 +582,8 @@ export default function DetalleCuenta() {
           Zona de peligro
         </h3>
         <p className="text-xs text-muted-foreground mb-3">
-          Eliminar la cuenta permanentemente. Si tiene gastos asociados, deberás
-          archivarla en su lugar.
+          Al eliminar la cuenta se borra también su historial de conciliaciones.
+          Archívala para conservarlo o si tiene gastos asociados.
         </p>
         <Button
           variant="destructive"
@@ -586,7 +618,7 @@ export default function DetalleCuenta() {
         onClose={() => setConfirmDelete(false)}
         onConfirm={handleDelete}
         title="¿Eliminar esta cuenta?"
-        description={`Vas a eliminar "${account.name}" permanentemente. Si tiene gastos asociados la operación fallará y deberás archivarla.`}
+        description={`Se eliminarán para siempre «${account.name}» y su historial de conciliaciones. Si tiene gastos asociados, solo podrás archivarla.`}
         confirmText="Sí, eliminar"
         cancelText="Cancelar"
         isDestructive
@@ -636,10 +668,7 @@ function RowActionsMenu({
   const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
 
   useLayoutEffect(() => {
-    if (!open) {
-      setPos(null);
-      return;
-    }
+    if (!open) return;
     const recompute = () => {
       const rect = triggerRef.current?.getBoundingClientRect();
       if (!rect) return;

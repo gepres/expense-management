@@ -15,14 +15,17 @@
 
 import type {
   AiUsageRollup,
+  ModelGroup,
   AiUsageUserRow,
   AiUsageBucketStat,
   Usuario,
 } from '@app-types';
+import { fmtAiUsd, totalRows, roundUsd } from './aiCostReview';
 import { MODEL_CHANGELOG } from './modelConfig';
 
 export interface ExportConsumoIAInput {
   mes: string;
+  groups?: ModelGroup[];
   /** Rollup del aplicativo (scope `app`, autogenerado). */
   app: AiUsageRollup | null;
   /** Rollup agregado de usuarios (suma de scope `user`). */
@@ -35,38 +38,12 @@ export interface ExportConsumoIAInput {
   generadoEn: string;
 }
 
-/**
- * Metadatos conocidos por feature (de la auditoría del flujo de IA, 2026-06).
- * Permite que el informe ubique cada gasto en su repo/modelo/tipo y que una IA
- * razone sobre la palanca correcta de optimización por feature.
- */
-interface FeatureMeta {
-  proveedor: string;
-  modelo: string;
-  tipo: string;
-  repo: 'backend' | 'functions';
-  pro?: boolean;
+function currentModels(groups: ModelGroup[] = []) {
+  return Object.fromEntries(groups.flatMap(g => g.features.map(f => [f,{
+    proveedor:g.provider, modelo:g.modelo, tipo:g.grupo, canal:g.channel,
+    repo:g.channel === 'whatsapp' ? 'functions' : 'backend', tarifas:g.rates, aviso:g.warning,
+  }] as const)));
 }
-
-const FEATURE_META: Record<string, FeatureMeta> = {
-  whatsapp_receipt_ocr: { proveedor: 'anthropic', modelo: 'Sonnet (primary)', tipo: 'visión/OCR', repo: 'functions' },
-  whatsapp_expense_parse: { proveedor: 'anthropic', modelo: 'Sonnet (primary)', tipo: 'texto', repo: 'functions' },
-  whatsapp_date_parse: { proveedor: 'anthropic', modelo: 'Haiku (helper)', tipo: 'texto', repo: 'functions' },
-  whatsapp_category_classify: { proveedor: 'anthropic', modelo: 'Haiku (helper)', tipo: 'texto', repo: 'functions' },
-  whatsapp_payment_disambiguation: { proveedor: 'anthropic', modelo: 'Haiku (helper)', tipo: 'texto', repo: 'functions' },
-  whatsapp_audio_transcribe: { proveedor: 'openai', modelo: 'gpt-4o-mini-transcribe', tipo: 'audio', repo: 'functions' },
-  assistant_chat: { proveedor: 'anthropic', modelo: 'Sonnet', tipo: 'chat + contexto de gastos', repo: 'backend' },
-  receipt_ocr: { proveedor: 'anthropic', modelo: 'Sonnet (primary)', tipo: 'visión/OCR', repo: 'backend' },
-  'shared-receipt-scan': { proveedor: 'anthropic', modelo: 'Sonnet (primary)', tipo: 'visión/OCR', repo: 'backend', pro: true },
-  voice_expense: { proveedor: 'anthropic', modelo: 'Sonnet (primary)', tipo: 'texto', repo: 'backend' },
-  voice_transcribe: { proveedor: 'openai', modelo: 'gpt-4o-mini-transcribe', tipo: 'audio', repo: 'backend' },
-  autocategorize: { proveedor: 'anthropic', modelo: 'Sonnet', tipo: 'texto corto', repo: 'backend' },
-  category_classify: { proveedor: 'anthropic', modelo: 'Haiku (helper)', tipo: 'texto corto', repo: 'backend' },
-  metrics_insights: { proveedor: 'anthropic', modelo: 'Sonnet (analytics)', tipo: 'texto', repo: 'backend', pro: true },
-  metrics_ask: { proveedor: 'anthropic', modelo: 'Sonnet (analytics)', tipo: 'texto', repo: 'backend', pro: true },
-  metrics_roast: { proveedor: 'anthropic', modelo: 'Sonnet (analytics)', tipo: 'texto', repo: 'backend', pro: true },
-  metrics_image: { proveedor: 'openai', modelo: 'gpt-image-1', tipo: 'imagen (no tokens)', repo: 'backend', pro: true },
-};
 
 const EMPTY_BUCKET: AiUsageBucketStat = { tokens: 0, calls: 0, costUsd: 0 };
 
@@ -81,7 +58,7 @@ function mergeBuckets(
       out[k] = {
         tokens: cur.tokens + (v?.tokens ?? 0),
         calls: cur.calls + (v?.calls ?? 0),
-        costUsd: cur.costUsd + (v?.costUsd ?? 0),
+        costUsd: roundUsd(cur.costUsd + (v?.costUsd ?? 0)),
       };
     }
   }
@@ -93,7 +70,7 @@ function fmtTok(n: number): string {
 }
 
 function fmtUsd(n: number): string {
-  return `$${(n || 0).toFixed(4)}`;
+  return fmtAiUsd(n);
 }
 
 function perCall(tokens: number, calls: number): string {
@@ -127,7 +104,7 @@ function sumTotals(a: Totales, b: Totales): Totales {
     totalTokens: a.totalTokens + b.totalTokens,
     inputTokens: a.inputTokens + b.inputTokens,
     outputTokens: a.outputTokens + b.outputTokens,
-    estimatedCostUsd: a.estimatedCostUsd + b.estimatedCostUsd,
+    estimatedCostUsd: roundUsd(a.estimatedCostUsd + b.estimatedCostUsd),
     calls: a.calls + b.calls,
   };
 }
@@ -135,15 +112,17 @@ function sumTotals(a: Totales, b: Totales): Totales {
 function featureRows(
   buckets: Record<string, AiUsageBucketStat>,
   totalTokens: number,
+  groups: ModelGroup[] = [],
 ): string[] {
+  const metaByFeature = currentModels(groups);
   const entries = Object.entries(buckets).sort(
     (a, b) => b[1].tokens - a[1].tokens,
   );
   if (entries.length === 0) return ['| _(sin datos)_ |  |  |  |  |  |  |  |  |'];
   return entries.map(([label, v]) => {
-    const m = FEATURE_META[label];
+    const m = metaByFeature[label];
     const meta = m
-      ? `${m.proveedor} · ${m.modelo}${m.pro ? ' · PRO' : ''}`
+      ? `${m.proveedor} · ${m.modelo}`
       : '—';
     const tipo = m ? `${m.tipo} (${m.repo})` : '—';
     return `| \`${label}\` | ${meta} | ${tipo} | ${fmtTok(v.tokens)} | ${share(v.tokens, totalTokens)} | ${v.calls} | ${perCall(v.tokens, v.calls)} | ${fmtUsd(v.costUsd)} | ${v.calls > 0 ? fmtUsd(v.costUsd / v.calls) : '—'} |`;
@@ -161,19 +140,7 @@ function providerRows(buckets: Record<string, AiUsageBucketStat>): string[] {
   );
 }
 
-const ANALYSIS_PROMPT = `## Pregunta para la IA (pega este archivo completo en Claude o ChatGPT)
-
-Actúa como **experto en optimización de costos de la API de Claude (Anthropic)** y de IA en general. Analiza el consumo de arriba y entrega un **plan priorizado para reducir el gasto sin perder calidad**. Ten en cuenta estas reglas de economía de tokens (son correctas, no las contradigas):
-
-1. **Right-sizing de modelo** — la palanca más grande. Revisa qué features usan un modelo más caro del necesario. El OCR de comprobantes corre en **Sonnet** ($3/$15 por 1M); **Haiku 4.5** ($1/$5) también tiene visión y suele bastar para recibos → ~3× más barato. Es un cambio de variable de entorno (\`ANTHROPIC_MODEL_PRIMARY\`), reversible, a validar con precisión.
-2. **Prompt caching (\`cache_control\`)** — solo sirve si el **prefijo es estable y supera el mínimo cacheable** (Sonnet 4.6/Haiku: 2048 tok; otros Opus: 4096). El prompt de OCR (~550 tok) está por DEBAJO del mínimo → cachearlo no ahorra nada. Donde SÍ aplica: el **chat**, cuyo \`system\` + contexto de gastos del mes se reenvía cada turno; mover el contexto a una posición estable y cacheada hace que los turnos 2..N lo lean a ~0.1× del precio.
-3. **Tokens de visión (OCR)** — el costo de una imagen depende de sus **DIMENSIONES** (≈ ancho×alto/750, recortado a ~1568px lado largo en Sonnet), **NO de los bytes**. Bajar la calidad JPEG **no** reduce tokens; reducir la resolución sí (con riesgo de legibilidad del recibo). Anthropic ya reescala server-side a ~1568px, así que enviar más grande no cuesta más tokens (solo ancho de banda).
-4. **Historial de conversación** — ¿se reenvía TODO el historial en cada turno? Limitar a los últimos N turnos acota el costo en chats largos.
-5. **Consolidación de llamadas** — una acción puede disparar varias llamadas (en WhatsApp: OCR → parse → fecha → categoría → método de pago). Evaluar unir lo posible en una sola respuesta estructurada.
-6. **Caché de resultados** (distinto del prompt caching) — ¿se recalculan respuestas idénticas? (insights y roast ya cachean 24h).
-7. **\`max_tokens\`** — ¿están dimensionados al output real o sobredimensionados?
-
-**Entrega**: una tabla priorizada con columnas *Palanca · Feature(s) afectada(s) · Impacto ($ estimado) · Esfuerzo · Riesgo de calidad*, y los cambios concretos por feature.`;
+const ANALYSIS_PROMPT = '## Revisión sugerida\nCompara el costo por llamada y el volumen por función. Distingue los modelos observados en el periodo de la configuración actual. Considera el costo por duración del audio y por imagen antes de sugerir optimizaciones.';
 
 /** Construye el informe Markdown (legible + brief para IA). */
 export function buildConsumoIAMarkdown(input: ExportConsumoIAInput): string {
@@ -182,6 +149,7 @@ export function buildConsumoIAMarkdown(input: ExportConsumoIAInput): string {
   const appT = totalsOf(app);
   const userT = totalsOf(usuarios);
   const total = sumTotals(appT, userT);
+  const review = totalRows(mes, [app, usuarios].filter((r): r is AiUsageRollup => !!r));
 
   const byFeature = mergeBuckets([app?.byFeature, usuarios?.byFeature]);
   const byProvider = mergeBuckets([app?.byProvider, usuarios?.byProvider]);
@@ -191,7 +159,7 @@ export function buildConsumoIAMarkdown(input: ExportConsumoIAInput): string {
   lines.push('');
   lines.push(`> Generado: ${generadoEn}`);
   lines.push(
-    '> Fuente: rollups mensuales `aiUsageAppMonthly` (aplicativo) + `aiUsageMonthly` (usuarios). Costos **estimados** con tarifas configuradas (no factura real del vendor).',
+    '> Estimaciones en USD a partir de eventos históricos y resúmenes mensuales. La factura del proveedor se consulta por separado.',
   );
   lines.push('');
 
@@ -212,13 +180,17 @@ export function buildConsumoIAMarkdown(input: ExportConsumoIAInput): string {
   );
   lines.push('');
 
+  lines.push('Estimación original de las llamadas ' + fmtUsd(review.originalCostUsd ?? 0) + '. Diferencia de llamadas frente al resumen anterior ' + (review.missingCalls ?? 0) + '.');
+  lines.push('Llamadas con costo o duración aproximados ' + (review.approximateCalls ?? 0) + '. Sin tarifa verificada ' + (review.unpricedCalls ?? 0) + '.', '');
+  lines.push('## Modelos observados en el mes', '', '| Modelo | Tokens | Llamadas | Costo USD |', '|---|---:|---:|---:|');
+  lines.push(...providerRows(review.byModel ?? {}),'');
   lines.push('## Consolidado por feature (aplicativo + usuarios)');
   lines.push('');
   lines.push(
-    '| Feature | Proveedor · Modelo | Tipo (repo) | Tokens | % | Llamadas | Tok/llamada | Costo USD | USD/llamada |',
+    '| Feature | Proveedor · Modelo configurado hoy | Función (servicio) | Tokens | % | Llamadas | Tok/llamada | Costo USD | USD/llamada |',
   );
   lines.push('|---|---|---|---:|---:|---:|---:|---:|---:|');
-  for (const row of featureRows(byFeature, total.totalTokens)) lines.push(row);
+  for (const row of featureRows(byFeature, total.totalTokens,input.groups)) lines.push(row);
   lines.push('');
 
   lines.push('## Consolidado por proveedor');
@@ -251,13 +223,7 @@ export function buildConsumoIAMarkdown(input: ExportConsumoIAInput): string {
   lines.push(
     '- **Firebase Functions** (`gastos-firebase-functions`): bot de WhatsApp (OCR de recibos + parseo/clasificación), transcripción de audio (OpenAI).',
   );
-  lines.push(
-    '- Modelos por *tier* (paquete compartido `@gastos/expense-ai`): `primary` = Claude Sonnet (visión + parseo), `helper` = Claude Haiku 4.5 (clasificaciones acotadas). `thinking` desactivado, `effort: low` donde aplica.',
-  );
-  lines.push(
-    '- Contabilización: cada llamada escribe `aiUsageEvents` + incrementa `aiUsageMonthly/{uid}_{mes}` (usuario) y `aiUsageAppMonthly/{mes}` (app). Costo estimado con tarifas por modelo.',
-  );
-  lines.push('');
+  lines.push('- El costo usa los tokens de entrada y salida de cada modelo, o la duración del audio y el número de imágenes cuando corresponde. La estimación histórica conserva el registro original.', '');
 
   if (MODEL_CHANGELOG.length > 0) {
     lines.push('## Cambios de modelo recientes');
@@ -284,10 +250,12 @@ export function buildConsumoIAJson(input: ExportConsumoIAInput): string {
   const appT = totalsOf(app);
   const userT = totalsOf(usuarios);
 
+  const review = totalRows(mes,[app,usuarios].filter((r): r is AiUsageRollup => !!r));
   const payload = {
     mes,
     generadoEn,
     fuente: {
+      eventos: 'aiUsageEvents',
       app: 'aiUsageAppMonthly',
       usuarios: 'aiUsageMonthly',
       nota: 'Costos estimados con tarifas configuradas, no factura real del vendor.',
@@ -316,7 +284,13 @@ export function buildConsumoIAJson(input: ExportConsumoIAInput): string {
       byFeature: u.byFeature,
       byProvider: u.byProvider,
     })),
-    featureMeta: FEATURE_META,
+    modelosObservados: review.byModel,
+    estimacionOriginalUsd: review.originalCostUsd,
+    diferenciaLlamadas: review.missingCalls ?? 0,
+    llamadasAproximadas: review.approximateCalls ?? 0,
+    llamadasSinTarifa: review.unpricedCalls ?? 0,
+    featureMeta: currentModels(input.groups),
+    configuracionActual: input.groups ?? [],
     cambiosModelo: MODEL_CHANGELOG,
   };
 

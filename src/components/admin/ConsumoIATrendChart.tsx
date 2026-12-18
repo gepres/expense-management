@@ -23,7 +23,7 @@ import {
   fmtEjeMoneda,
   colorAt,
 } from '@components/graficos/charts/chartTheme';
-import { MetricTooltip } from '@components/graficos/charts/MetricTooltip';
+import { fmtAiUsd } from '@utils/aiCostReview';
 import { formatearNumeroCompacto } from '@utils/formatters';
 
 export type TrendGranularity = 'mes' | 'semana';
@@ -128,7 +128,7 @@ export default function ConsumoIATrendChart({
               />
               <Tooltip
                 cursor={{ fill: 'hsl(var(--muted) / 0.4)' }}
-                content={<MetricTooltip moneda="USD" asCurrency={isCost} />}
+                formatter={(value) => [isCost ? fmtAiUsd(Number(value)) : Number(value).toLocaleString('es-PE'), serieName]}
               />
               {marks.map((label) => (
                 <ReferenceLine

@@ -440,7 +440,6 @@ export default function FormularioGasto() {
     try {
       const expenseData = await VoiceService.processAudioExpense(blob);
 
-      console.log('🎤 Datos recibidos de voz:', expenseData);
 
       // Origen IA (learning_log): la categoría sugerida es la que devolvió
       // la clasificación; si el usuario la cambia antes de guardar, el
@@ -465,16 +464,7 @@ export default function FormularioGasto() {
                                   normalizedSubcategory.slice(1).toLowerCase();
         }
 
-        // Validar y corregir fecha si es necesaria
-        let validDate = expenseData.fecha || formattedDate;
-        const dateObj = new Date(validDate);
-        const currentYear = today.getFullYear();
-        
-        // Si la fecha es del año pasado, usar fecha actual
-        if (dateObj.getFullYear() < currentYear) {
-          console.warn('⚠️ Fecha del año pasado detectada, usando fecha actual');
-          validDate = formattedDate;
-        }
+        const validDate = expenseData.fecha || formattedDate;
 
         const newFormData = {
           ...formData,
@@ -485,10 +475,9 @@ export default function FormularioGasto() {
           descripcion: expenseData.descripcion,
           metodoPago: (expenseData.metodoPago as MetodoPago) || formData.metodoPago,
           fecha: validDate,
-          hora: formData.hora || formattedTime,
+          hora: expenseData.hora || formData.hora || formattedTime,
         };
 
-        console.log('📝 Nuevo FormData después de voz:', newFormData);
 
         setFormData(newFormData);
         
@@ -525,7 +514,6 @@ export default function FormularioGasto() {
                 gastoData.subcategoria = newFormData.subcategoria;
               }
 
-              console.log('💾 Autoguardando gasto:', gastoData);
 
               await crear(gastoData);
               toast.success('¡Gasto guardado automáticamente!');

@@ -2,11 +2,11 @@
 
 > **Estado:** implementado en producción (`gastos-backend/src/modules/programados/`).
 > Este documento describe el contrato vigente para gastos y transferencias programadas.
-> **Última actualización:** 2026-05-11
+> Actualizado el 16 de diciembre de 2026.
 
 Cubre dos sub-módulos:
 - **Gastos programados** (`/api/programados/gastos`) — generan un `expense` y debitan la cuenta origen.
-- **Transferencias programadas** (`/api/programados/transferencias`) — mueven dinero entre cuentas (mismo currency).
+- **Transferencias programadas** (`/api/programados/transferencias`) — mueven saldo entre cuentas distintas, en la misma moneda o con conversión PEN ↔ USD.
 
 El frontend está en `src/components/programados/`, hooks `useGastosProgramados` + `useTransferenciasProgramadas`, services `programados.ts` + `transferencias-programadas.ts`. Apuntan a `VITE_API_BASE_URL` (default `http://localhost:3000/api`).
 
@@ -29,7 +29,7 @@ interface GastoProgramadoFirestore {
   tags?: string[];
 
   // Schedule
-  frecuencia: 'semanal' | 'quincenal' | 'mensual' | 'personalizada' | 'unica';
+  frecuencia: 'diaria' | 'semanal' | 'quincenal' | 'mensual' | 'personalizada' | 'unica';
   diaEjecucion?: number;         // 0-6 si semanal, 1-31 si mensual
   ultimoDiaDelMes?: boolean;     // solo mensual
   intervaloDias?: number;        // solo personalizada, >= 1
@@ -59,7 +59,9 @@ interface EjecucionProgramadaFirestore {
   tipo: 'gasto' | 'transferencia';
   fechaProgramada: Timestamp;    // cuando debió correr
   fechaEjecutada: Timestamp;     // cuando el cron lo procesó
-  estado: 'exitosa' | 'fallida' | 'saldo_insuficiente' | 'cancelada';
+  estado: 'exitosa' | 'fallida' | 'saldo_insuficiente' | 'cancelada' | 'pending';
+  intentos?: number;
+  transferCreadoId?: string;
   gastoCreadoId?: string;        // si exitosa: ref al gasto generado
   errorMensaje?: string;
 }
@@ -109,7 +111,7 @@ interface CreateGastoProgramadoDto {
   metodoPago: string;
   tags?: string[];
 
-  frecuencia: 'semanal' | 'quincenal' | 'mensual' | 'personalizada' | 'unica';
+  frecuencia: 'diaria' | 'semanal' | 'quincenal' | 'mensual' | 'personalizada' | 'unica';
   diaEjecucion?: number;
   ultimoDiaDelMes?: boolean;
   intervaloDias?: number;
@@ -127,7 +129,7 @@ type UpdateGastoProgramadoDto = Partial<CreateGastoProgramadoDto> & {
 
 ### Validación (recomendado: `class-validator`)
 
-- `monto > 0`
+- `monto >= 0.01` con un máximo de dos decimales
 - `descripcion` 3-200 chars
 - `cuentaOrigenId` debe existir y pertenecer al `userId`
 - `categoria` debe existir en config del usuario
@@ -147,62 +149,18 @@ Usar la lógica de `src/utils/programados.ts` (frontend) **portada a backend con
 
 ## 3. Cron de ejecución
 
-### Setup
+### Procesamiento de cada ciclo
 
-```typescript
-// programados.cron.ts
-@Injectable()
-export class ProgramadosCron {
-  constructor(
-    private readonly programadosService: ProgramadosService,
-    private readonly gastosService: GastosService,
-  ) {}
+En producción, Google Cloud Scheduler invoca la API cada 15 minutos. El temporizador de NestJS funciona solo fuera de Vercel si se activa `PROGRAMADOS_CRON_LOCAL=true`, cada 30 minutos. Usar cuentas de prueba en un emulador para el desarrollo.
 
-  @Cron('*/15 * * * *')  // cada 15 minutos
-  async procesarPendientes() {
-    const ahora = new Date();
-    const pendientes = await this.programadosService.findPendientes(ahora);
-    for (const p of pendientes) {
-      await this.ejecutarUno(p, ahora);
-    }
-  }
-}
-```
+1. Consultar hasta 200 gastos y 200 transferencias activos con vencimiento igual o anterior al inicio del ciclo. Resolver las cotizaciones necesarias antes de la transacción.
+2. Dentro de una transacción de Firestore, comprobar de nuevo la plantilla, la fecha, la versión y el historial `ejecucionesProgramadas/{programadaId}_{fechaISO}`. Omitir plantillas cambiadas, pausadas o ya procesadas. Se pueden recuperar intentos fallidos o bloqueos antiguos de al menos 15 minutos sin movimiento asociado.
+3. Validar titular, estado y moneda de las cuentas. Para gastos en efectivo verificar `cashBalance`. Para el resto y para transferencias usar `bankBalance`. Si falta saldo, guardar `saldo_insuficiente`, avanzar al próximo vencimiento o finalizar la programación única y avisar al usuario. Si una cuenta es inválida, pausar y avisar.
+4. Confirmar en la misma transacción el movimiento en `expenses` o `transfers`, los saldos calculados en céntimos, el historial y la siguiente fecha. La fecha del movimiento es la programada. Enviar los avisos después de confirmar los cambios.
 
-### Lógica `ejecutarUno`
+### Supervisión
 
-```
-1. LOCK: intentar crear ejecucionesProgramadas/{programadaId}_{fechaProgramada.toISOString()}
-   - Si ya existe → skip (idempotencia, evita duplicar si cron corrió 2 veces)
-   - Si no, crearlo con estado 'pending' antes de hacer cualquier otra cosa.
-
-2. Validar saldo de cuentaOrigenId (sumar bankBalance + cashBalance):
-   - Si insuficiente: actualizar ejecución a 'saldo_insuficiente', NO crear gasto.
-     Notificar al usuario (push/toast pendiente — Fase 4).
-     NO pausar el schedule.
-
-3. En transacción Firestore:
-   a. Crear documento en gastos/ con los datos del programado, usando
-      fechaProgramada como fecha del gasto.
-   b. Decrementar bankBalance (o cashBalance según metodoPago) de la cuenta.
-   c. Actualizar gastosProgramados/{id}:
-      - ultimaEjecucion = fechaEjecutada
-      - totalEjecuciones += 1
-      - proximaEjecucion = recalcular()
-      - Si proximaEjecucion === null (frecuencia única o fechaFin alcanzada):
-        activo = false
-   d. Actualizar la ejecución a 'exitosa' con gastoCreadoId.
-
-4. Si cualquier paso falla: rollback de la transacción + actualizar ejecución a
-   'fallida' con errorMensaje. NO pausar el schedule (reintentará al próximo cron).
-```
-
-### Idempotencia (clave)
-
-El ID determinístico de la ejecución `{programadaId}_{fechaProgramadaISO}` previene:
-- Duplicados por reinicios del backend
-- Duplicados por dos workers corriendo el cron al mismo tiempo
-- Duplicados al ejecutar manualmente "ejecutar ahora" (Fase 3)
+Cada ciclo, incluso vacío, guarda los contadores y las horas de inicio y fin en `programadosControl/ultimoCiclo`. En Administración → Diagnóstico se ve el último resultado. El panel de administración avisa ante pausas, reintentos, errores, problemas de lectura o una hora sin terminar un ciclo. Solo se permite la lectura individual del documento a administradores desde el cliente.
 
 ### Manejo de zona horaria
 
@@ -219,17 +177,14 @@ El ID determinístico de la ejecución `{programadaId}_{fechaProgramadaISO}` pre
 | `fechaInicio` en el futuro | NO ejecutar antes; primer disparo cuando `ahora >= fechaInicio` |
 | `fechaFin` alcanzada | Marcar `activo: false` después de la última ejecución |
 | Frecuencia `unica` ya ejecutada | Marcar `activo: false`; no volver a programar |
-| Backend caído por horas | Al reiniciar, ejecutar pendientes acumulados (no más de 1 por programado por ciclo) |
-| Pausa durante ejecución pendiente | Si `activo: false`, el cron skipea sin crear ejecución |
+| Interrupción del servicio | Se procesa como máximo un vencimiento por plantilla y ciclo. La próxima fecha respeta el calendario y omite los periodos intermedios ya pasados. |
+| Pausa durante ejecución pendiente | Si la plantilla está inactiva cuando se comprueba de nuevo, se omite sin crear un movimiento. |
 
 ---
 
-## 4. Endpoint adicional sugerido
+## 4. Historial de ejecuciones
 
-```
-GET /api/programados/gastos/:id/ejecuciones
-  → EjecucionProgramada[]  (historial, para Fase 3)
-```
+Los dos tipos de programación ofrecen `GET /:id/ejecuciones`. Ver la sección 5.2.
 
 ---
 
@@ -237,68 +192,36 @@ GET /api/programados/gastos/:id/ejecuciones
 
 - [x] Módulo `programados/` con 2 services, 2 controllers, 1 cron
 - [x] `calcularProximaEjecucion` con `date-fns-tz` (zona horaria del usuario)
-- [x] 19 tests Jest del cálculo (espejean los 27 de Vitest del frontend)
-- [x] Cron con `@nestjs/schedule` cada 30 min (`CronExpression.EVERY_30_MINUTES`)
-- [x] Lock idempotente con ID determinístico `{programadaId}_{fechaISO}` en `ejecucionesProgramadas`
+- [x] Pruebas de calendario en Jest y Vitest
+- [x] Temporizador local opcional y disparador externo en producción
+- [x] Registro único por programación y fecha en `ejecucionesProgramadas`
 - [x] Reglas Firestore para `gastosProgramados`, `transferenciasProgramadas`, `ejecucionesProgramadas`
 - [x] 4 índices compuestos en `firestore.indexes.json`
-- [x] Endpoint para transferencias programadas con validación de mismo currency y cuentas distintas
-- [x] Endpoint HTTP `POST /programados/cron/run` con `CRON_SECRET` + workflow GitHub Actions cada 15 min (para Vercel serverless)
+- [x] Verificación de cuentas distintas y monedas en creación, edición y ejecución
+- [x] Disparador HTTP con OIDC en Cloud Scheduler y configuración de respaldo en GitHub Actions
 - [x] Endpoint auditoría `GET /:id/ejecuciones` (gastos + transferencias)
 - [x] Notificaciones in-app de saldo insuficiente / fallos / FX error (colección `notificaciones`)
 - [x] Cross-currency en transferencias programadas (tasa fija + flag `usarTasaActual` con Frankfurter API)
-- [ ] Tests E2E del cron (pendiente — se valida manualmente acelerando el cron a `EVERY_MINUTE`)
-- [ ] Frontend: UI de notificaciones (badge + panel) y form cross-currency (pendiente — Fase frontend)
+- [x] Pruebas de integración con NestJS y Firestore local en `test/programados.emulator.cjs` del backend
+- [x] Control del último ciclo en Administración
 
 ---
 
-## 5.1. Trigger en producción (Vercel serverless)
+## 5.1. Disparador en producción
 
-`@nestjs/schedule` requiere un proceso persistente. En Vercel el backend corre
-como serverless function (cold-started en cada request) → el `@Cron` interno
-**nunca se dispara en prod**. Solución: scheduler externo que invoque un
-endpoint HTTP protegido.
+Google Cloud Scheduler ejecuta el trabajo `gastos-programados` en `us-central1` cada 15 minutos en la zona `America/Lima`. El trabajo llama a `POST /api/programados/cron/run` en la API de producción de Vercel. Se usa un único disparador para gastos y transferencias.
 
-### Endpoint
+### Autenticación y respuesta
 
-`POST /api/programados/cron/run`
+- El trabajo envía un token OIDC emitido por Google para una cuenta de servicio dedicada, sin claves descargables. El controlador valida la firma, vigencia y audiencia con `google-auth-library`, además del identificador único de la cuenta y la verificación del correo. `PROGRAMADOS_OIDC_AUDIENCE` contiene la URL completa del destino y `PROGRAMADOS_OIDC_SUBJECT` identifica la cuenta.
+- La ruta de recuperación manual utiliza `CRON_SECRET`. GitHub Actions conserva el archivo `.github/workflows/cron-programados.yml` desactivado. Solo debe habilitarse después de pausar el trabajo de Google y comprobar que el último ciclo terminó.
+- HTTP 200 con `{ ok: true, startedAt, finishedAt, resumen }` si no se registraron errores, reintentos o pausas.
+- HTTP 503 con `ok: false` y el resumen si hay errores, reintentos o pausas. Un ciclo puede contener movimientos ya confirmados aunque devuelva 503.
+- Los contadores son `exitosa`, `omitida`, `saldo_insuficiente`, `reintento`, `pausada` y `errores`. El trabajo no configura reintentos inmediatos. La API gestiona los intentos de cotización en los siguientes ciclos.
 
-- Auth: header `Authorization: Bearer <CRON_SECRET>` (NO Firebase Auth)
-- Body: vacío
-- Respuesta: `{ ok: true, startedAt, finishedAt }`
-- Internamente llama a `ProgramadosCron.procesarPendientes()` (mismo método
-  que el `@Cron` de local). Como cada ejecución usa el lock idempotente
-  `ejecucionesProgramadas/{programadaId}_{fechaISO}`, es seguro disparar dos
-  veces concurrentemente o reintentar tras fallo.
+### Recuperación tras una interrupción
 
-### Scheduler: GitHub Actions
-
-Workflow: `.github/workflows/cron-programados.yml` — corre cada 15 min con
-`workflow_dispatch` habilitado para disparos manuales desde la UI.
-
-**Setup inicial (una vez):**
-
-1. Generar `CRON_SECRET`:
-   ```bash
-   openssl rand -hex 32
-   ```
-2. En Vercel dashboard del backend → Settings → Environment Variables, crear
-   `CRON_SECRET` con ese valor (todos los entornos) y redeploy.
-3. En GitHub repo del backend → Settings → Secrets and variables → Actions,
-   crear:
-   - `CRON_SECRET` = mismo valor
-   - `BACKEND_BASE_URL` = `https://<tu-backend>.vercel.app/api`
-4. Tab Actions → "Programados Cron" → "Run workflow" para validar.
-
-**Cuotas:** plan gratuito de GitHub Actions cubre con holgura ~96 corridas
-diarias × ~5s cada una.
-
-### Comportamiento esperado de recovery
-
-Cada disparo procesa **1 ejecución por programado** (`findPendientes` +
-`for of`). Si el scheduler estuvo caído N períodos, recuperar N pendientes
-toma N disparos de 15 min. Ver opción de catch-up en sección 8 si querés que
-se ponga al día en una sola corrida.
+Comprobar el último ciclo, los saldos, el historial y los movimientos equivalentes registrados a mano. Si se decide omitir los atrasos, mover las fechas vencidas a la siguiente fecha futura antes de reactivar el flujo y dejar constancia del ajuste. Verificar después que haya una ejecución por horario y que los saldos correspondan al historial.
 
 ---
 
@@ -403,30 +326,9 @@ origen y destino. Ahora soportan **cross-currency** (PEN ↔ USD) con dos modos.
 
 ### Comportamiento del cron
 
-1. **Antes** del `runTransaction` (porque fetch externo NO debe estar en una
-   transacción Firestore):
-   - Si `usarTasaActual: true` → `fxService.getRate(moneda, monedaDestino)`.
-     - Frankfurter (`https://api.frankfurter.app/latest`), gratis, sin key.
-     - Cache en memoria 1 hora.
-     - Si falla → marca ejecución `fallida` con `errorMensaje: "FX: ..."`,
-       crea notificación tipo `fx_api_error` y NO toca saldos. Avanza
-       `proximaEjecucion` en el siguiente tick (pero igual el lock queda
-       creado para este disparo, lo que es OK porque sería un retry).
-   - Si `usarTasaActual: false`/undefined → usa `exchangeRate` del doc.
-2. `amountConverted = monto × exchangeRate` redondeado a 2 decimales.
-3. Tx: debita `from.bankBalance - monto`, acredita `to.bankBalance + amountConverted`,
-   crea `transfers` doc con `amount`, `amountConverted`, `exchangeRate`,
-   `fromCurrency`, `toCurrency` (idénticos al schema de transfers manuales).
-
-### Limitaciones conscientes
-
-- Frankfurter no incluye PEN nativamente como moneda base estable; en tests
-  reales puede convenir alternar a otra API. La implementación deja el método
-  `getRate` cambiable sin tocar el cron.
-- Sin "tasa máxima aceptable" todavía — toda variación de FX impacta sin filtro.
-- Si la API estuvo caída con `usarTasaActual: true` por horas, los disparos
-  acumulan ejecuciones `fallida` (una por tick). El usuario los ve en el
-  endpoint de auditoría y como notificaciones.
+1. Si se usa la tasa actual, consultar [Frankfurter v2](https://frankfurter.dev/) en `/v2/rate/{base}/{destino}`. El servicio valida el par, el valor y la fecha, limita la espera a cinco segundos y conserva la tasa válida en memoria una hora. Cada ciclo comparte una consulta por par.
+2. Si falla la cotización, mantener los saldos y la fecha. Guardar los intentos en el mismo registro y avisar al primer fallo. Al tercer fallo, pausar y notificar. Una tasa fija inválida causa una pausa inmediata.
+3. Calcular el abono en céntimos con la tasa elegida. Registrar el débito y el abono junto al movimiento, la tasa y las monedas de ambas cuentas. Si el abono se redondea a cero, pausar.
 
 ---
 
@@ -434,7 +336,7 @@ origen y destino. Ahora soportan **cross-currency** (PEN ↔ USD) con dos modos.
 
 End-to-end funcionando:
 1. Usuario crea programación en `/programados` → `POST /api/programados/{gastos|transferencias}` → backend valida + persiste.
-2. Cron del backend cada 30 min revisa pendientes → crea `expense`/`transfer` real en transacción atómica.
+2. Google Cloud Scheduler invoca la API cada 15 minutos para procesar los vencimientos disponibles.
 3. Frontend ve el documento generado vía `onSnapshot` existente de `useGastos`/`useTransfers` — sin código adicional.
 4. Cada ejecución queda registrada en `ejecucionesProgramadas` (auditoría).
 
@@ -456,12 +358,4 @@ End-to-end funcionando:
 
 Mismos endpoints pero con `cuentaDestinoId` en el DTO y sin `categoria`/`subcategoria`/`metodoPago`. Validación adicional:
 - `cuentaOrigenId !== cuentaDestinoId`
-- Ambas cuentas deben tener el mismo `currency` que el monto
-
-### Auditoría (sugerido para Fase 3)
-
-```
-GET /api/programados/{gastos|transferencias}/:id/ejecuciones
-  → EjecucionProgramada[]
-```
-No implementado todavía.
+- La cuenta de origen debe coincidir con `moneda` y la de destino con `monedaDestino ?? moneda`. Ver las secciones 5.2 y 5.4 para el historial y la conversión.

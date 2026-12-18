@@ -32,7 +32,7 @@ import IncomeModal from './IncomeModal';
 import Button from '@components/common/Button';
 import CustomLoader from '@components/common/CustomLoader';
 import Modal, { ModalButton } from '@components/common/Modal';
-import { ACCOUNT_TYPE_LABELS, getAccountTotalBalance, type Account } from '@app-types';
+import { ACCOUNT_TYPE_LABELS, CARD_TYPE_LABELS, getAccountTotalBalance, type Account } from '@app-types';
 import { decryptCardField, maskCardNumber } from '@utils/card-crypto';
 import toast from 'react-hot-toast';
 
@@ -346,6 +346,7 @@ export default function ListaCuentas() {
                           </div>
                           <p className="text-xs text-muted-foreground">
                             {ACCOUNT_TYPE_LABELS[acc.type]}
+                            {acc.cardType && ` · ${CARD_TYPE_LABELS[acc.cardType]}`}
                             {acc.bank ? ` · ${acc.bank}` : ''}
                           </p>
                           {acc.type === 'card' && acc.cardData && (

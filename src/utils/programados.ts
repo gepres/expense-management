@@ -22,7 +22,6 @@ import {
   isBefore,
   isAfter,
   startOfDay,
-  isSameDay,
   getDay,
   getDate,
   isValid,
@@ -72,7 +71,10 @@ export function calcularProximaEjecucion(
   if (frecuencia === 'unica') {
     if (!input.fechaUnica) return null;
     if (ultimaEjecucion) return null; // ya se ejecutó
-    const candidata = aplicarHora(input.fechaUnica, horas, minutos);
+    const fecha = input.fechaUnica;
+    const candidata = fecha.getHours() || fecha.getMinutes()
+      ? aplicarHora(fecha, fecha.getHours(), fecha.getMinutes())
+      : aplicarHora(fecha, horas, minutos);
     if (isBefore(candidata, ahora)) return null;
     return candidata;
   }
@@ -102,12 +104,7 @@ export function calcularProximaEjecucion(
     case 'semanal': {
       const diaTarget = input.diaEjecucion ?? getDay(fechaInicio);
       candidata = siguienteDiaSemana(base, diaTarget);
-      // Si la base ya cae en el día target pero la hora ya pasó (y no hubo ultimaEjecucion), pasa a la próxima semana.
-      if (
-        !ultimaEjecucion &&
-        isSameDay(candidata, ahora) &&
-        isBefore(candidata, ahora)
-      ) {
+      while (isBefore(candidata, ahora) || isBefore(candidata, fechaInicio)) {
         candidata = addDays(candidata, 7);
       }
       break;
@@ -170,6 +167,13 @@ export function calcularProximaEjecucion(
   }
 
   // Respetar fechaFin
+  const step = frecuencia === 'diaria' ? 1 : frecuencia === 'quincenal' ? 15 :
+    frecuencia === 'personalizada' ? input.intervaloDias : undefined;
+  if (step) {
+    while (isBefore(candidata, ahora) || isBefore(candidata, fechaInicio)) {
+      candidata = addDays(candidata, step);
+    }
+  }
   if (fechaFin && isAfter(candidata, fechaFin)) {
     return null;
   }
@@ -232,7 +236,7 @@ function siguienteEjecucionMensual(
   let candidata = calcularDelMes(cursor);
 
   // Avanzar mes a mes hasta encontrar una candidata >= ahora.
-  while (isBefore(candidata, ahora)) {
+  while (isBefore(candidata, ahora) || isBefore(candidata, fechaInicio)) {
     cursor = addMonths(cursor, 1);
     candidata = calcularDelMes(cursor);
   }

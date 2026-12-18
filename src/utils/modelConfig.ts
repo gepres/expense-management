@@ -1,14 +1,4 @@
-/**
- * Bitácora de cambios de modelo de IA (editorial, curada a mano).
- *
- * La CONFIGURACIÓN ACTUAL de modelos por grupo NO vive aquí: la sirve el
- * backend (`GET /api/ai-usage/models`) resolviendo las envs reales, para que
- * el panel muestre data viva y no se desincronice. Este archivo solo guarda la
- * narrativa histórica: qué cambió, cuándo y a quién afecta — algo que el
- * backend no registra (requeriría una colección de auditoría).
- *
- * Al cambiar un modelo en prod (una env), añade una entrada aquí.
- */
+/** Hitos de despliegue. El historial editable se consulta en la API. */
 
 export interface CambioModelo {
   /** Mes YYYY-MM (ubica el marcador en la vista mensual de la gráfica). */
@@ -23,6 +13,26 @@ export interface CambioModelo {
 
 /** Bitácora (más reciente primero). Añadir una entrada al cambiar un modelo. */
 export const MODEL_CHANGELOG: CambioModelo[] = [
+  {
+    mes:'2026-12',fecha:'2026-12-16',
+    titulo:'Web y WhatsApp · Modelos compartidos y respaldo automático',
+    afecta:["receipt_ocr","shared-receipt-scan","whatsapp_legacy_receipt_ocr","voice_expense","category_classify","autocategorize","assistant_chat","chat","metrics_ask","expense_parse_text","shopping_parse","import_suggestions","enhance_description","analyze_expenses","metrics_insights","metrics_roast","voice_transcribe","metrics_image","whatsapp_expense_parse","whatsapp_receipt_ocr","whatsapp_date_parse","whatsapp_category_classify","whatsapp_payment_disambiguation","whatsapp_voice_transcription"],
+    detalle:'La web pasa a Sonnet 5.5 para chat, texto y métricas, Haiku 5.5 para comprobantes y categorías, GPT-Transcribe para dictado y GPT Image 2.6 Flare para ilustraciones. Administración permite cambiar el modelo por función y consultar su tarifa y respaldo.',
+  },
+  {
+    mes: '2026-12',
+    fecha: '2026-12-16',
+    titulo: 'Web · Chat y métricas con Sonnet 4.6',
+    afecta: ['assistant_chat', 'metrics_ask', 'metrics_insights', 'metrics_roast', 'expense_parse_text', 'shopping_parse', 'autocategorize', 'import_suggestions'],
+    detalle: 'Se sustituyó la referencia retirada de Sonnet 4. El informe ahora calcula los costos por modelo y conserva las estimaciones anteriores.',
+  },
+  {
+    mes: '2026-12',
+    fecha: '2026-12-15',
+    titulo: 'WhatsApp · Texto, comprobantes y voz',
+    afecta: ['whatsapp_expense_parse', 'whatsapp_receipt_ocr', 'whatsapp_date_parse', 'whatsapp_category_classify', 'whatsapp_payment_disambiguation', 'whatsapp_voice_transcription'],
+    detalle: 'Sonnet 5.5 interpreta gastos. Haiku 5.5 lee comprobantes y clasifica. GPT-Transcribe transcribe el audio antes de interpretar el texto.',
+  },
   {
     mes: '2026-06',
     fecha: '2026-06-20',

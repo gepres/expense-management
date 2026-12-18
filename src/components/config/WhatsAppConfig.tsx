@@ -1,20 +1,78 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { useAuth } from '@context/AuthContext';
 import { MessageCircle, Link2, Unlink, Info, Check, X, Loader2, ChevronDown, ChevronUp, ExternalLink, CheckCircle2, AlertTriangle, Crown, Copy } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import Button from '@components/common/Button';
 import Modal, { ModalFooterActions } from '@components/common/Modal';
-import { auth } from '@services/firebase';
+import { auth, db } from '@services/firebase';
+
+type PendingLink = { phone: string; expiresAt: number; code?: string };
+
+function restorePending(key: string): PendingLink | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) ?? 'null');
+    const now = Date.now();
+    if (typeof saved?.phone === 'string' && /^\+[1-9]\d{6,14}$/.test(saved.phone) &&
+      Number.isSafeInteger(saved.expiresAt) && saved.expiresAt > now && saved.expiresAt <= now + 600_000) {
+      return { phone: saved.phone, expiresAt: saved.expiresAt };
+    }
+  } catch {
+    // Si el navegador bloquea el almacenamiento, se puede vincular en la vista actual.
+  }
+  return null;
+}
 
 export default function WhatsAppConfig() {
-  const { usuario, actualizarUsuario, isPro } = useAuth();
+  const authState = useAuth();
+  return <WhatsAppForm key={authState.usuario?.id} {...authState} />;
+}
+
+function WhatsAppForm({ usuario, actualizarUsuario, isPro }: ReturnType<typeof useAuth>) {
   const navigate = useNavigate();
-  const [phoneNumber, setPhoneNumber] = useState('+51');
+  const metaNumber = import.meta.env.VITE_WHATSAPP_BOT_NUMBER?.trim() || '';
+  const isLinked = !!usuario?.whatsappPhone;
+  const key = usuario?.id && metaNumber ? 'gastos:whatsapp:pending:' + usuario.id : null;
+  const [pending, setPending] = useState<PendingLink | null>(() =>
+    key && !isLinked && isPro ? restorePending(key) : null);
+  const [phoneNumber, setPhoneNumber] = useState(pending?.phone ?? '+51');
   const [loading, setLoading] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
   const [showUnlinkConfirm, setShowUnlinkConfirm] = useState(false);
   const [joinCopiado, setJoinCopiado] = useState(false);
+
+  useEffect(() => {
+    if (!key) return;
+    try {
+      // El código de un solo uso nunca se guarda en el navegador.
+      if (pending && !isLinked) {
+        sessionStorage.setItem(key, JSON.stringify({ phone: pending.phone, expiresAt: pending.expiresAt }));
+      } else {
+        sessionStorage.removeItem(key);
+      }
+    } catch {
+      // La escucha de Firestore no depende de sessionStorage.
+    }
+  }, [key, pending, isLinked]);
+
+  useEffect(() => {
+    if (!pending || !usuario?.id || isLinked) return;
+    const timeout = window.setTimeout(() => {
+      setPending(null);
+      toast.error('Pasaron los 10 minutos. Genera otro código y envíalo desde el mismo número.');
+    }, Math.max(0, pending.expiresAt - Date.now()));
+    const unsubscribe = onSnapshot(doc(db, 'users', usuario.id), { includeMetadataChanges: true }, (snapshot) => {
+      if (snapshot.metadata.fromCache || snapshot.data()?.whatsappMetaPhone !== pending.phone) return;
+      setPending(null);
+      toast.success('🎉 ¡Todo listo! Ya puedes enviar tu primer gasto a Gepres Design. Prueba con «25 almuerzo».');
+      void actualizarUsuario();
+    }, () => toast.error('No pudimos comprobar la vinculación. Recarga la página.'));
+    return () => {
+      window.clearTimeout(timeout);
+      unsubscribe();
+    };
+  }, [pending, usuario?.id, actualizarUsuario, isLinked]);
 
   const copiarJoin = async () => {
     try {
@@ -27,9 +85,6 @@ export default function WhatsAppConfig() {
     }
   };
 
-  const isLinked = !!usuario?.whatsappPhone;
-
-  // Obtener número de WhatsApp de Twilio desde variables de entorno
   const twilioWhatsAppNumber = import.meta.env.VITE_TWILIO_WHATSAPP_NUMBER || '';
 
   // Palabra clave del Sandbox de Twilio (la que Twilio muestra en
@@ -41,15 +96,24 @@ export default function WhatsAppConfig() {
     : 'join <código que te muestra Twilio>';
 
   // Extraer solo el número (remover 'whatsapp:' si existe)
-  const whatsappNumber = twilioWhatsAppNumber.replace('whatsapp:', '');
-  // Crear link de WhatsApp
-  const whatsappLink = whatsappNumber ? `https://wa.me/${whatsappNumber.replace(/[^0-9]/g, '')}` : '';
+  const whatsappNumber = metaNumber || twilioWhatsAppNumber.replace('whatsapp:', '');
+  const digits = whatsappNumber.replace(/\D/g, '');
+  const whatsappLink = digits ? `https://wa.me/${digits}` : '';
 
   const handleLink = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    if (!phoneNumber.trim()) {
-      toast.error('Ingresa tu número de WhatsApp');
+    const phone = phoneNumber.replace(/[ ()-]/g, '');
+    if (!/^\+[1-9]\d{6,14}$/.test(phone)) {
+      toast.error('Ingresa tu número con el código de país, por ejemplo +51999999999.');
+      return;
+    }
+    if (metaNumber && !/^[1-9]\d{6,14}$/.test(digits)) {
+      toast.error('El número del bot aún no está configurado.');
+      return;
+    }
+    if (metaNumber && phone === '+' + digits) {
+      toast.error('Ingresa el número personal desde el que escribirás al bot.');
       return;
     }
 
@@ -64,13 +128,13 @@ export default function WhatsAppConfig() {
 
       // Llamar al backend
       const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api';
-      const response = await fetch(`${API_BASE_URL}/whatsapp/link`, {
+      const response = await fetch(`${API_BASE_URL}/whatsapp/${metaNumber ? 'meta/' : ''}link`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${token}`
         },
-        body: JSON.stringify({ phoneNumber })
+        body: JSON.stringify({ phoneNumber: phone, provider: metaNumber ? 'meta' : 'twilio' })
       });
 
       if (!response.ok) {
@@ -78,13 +142,22 @@ export default function WhatsAppConfig() {
         throw new Error(error.message || 'Error al vincular WhatsApp');
       }
 
+      const result = await response.json();
+      if (metaNumber || result.pending) {
+        const expiresAt = Date.parse(result.expiresAt);
+        if (!metaNumber || !result.pending || !/^[0-9a-f]{32}$/.test(result.linkCode) || !Number.isFinite(expiresAt)) {
+          throw new Error('Revisa la configuración del bot de WhatsApp.');
+        }
+        setPhoneNumber(phone);
+        setPending({ phone, code: result.linkCode, expiresAt });
+        return;
+      }
       toast.success('¡WhatsApp vinculado exitosamente!');
       setPhoneNumber('');
       // Actualizar el contexto
       await actualizarUsuario();
-    } catch (error: any) {
-      console.error(error);
-      toast.error(error.message || 'Error al vincular WhatsApp');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Error al vincular WhatsApp');
     } finally {
       setLoading(false);
     }
@@ -102,7 +175,7 @@ export default function WhatsAppConfig() {
 
       // Llamar al backend
       const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api';
-      const response = await fetch(`${API_BASE_URL}/whatsapp/unlink`, {
+      const response = await fetch(`${API_BASE_URL}/whatsapp/${metaNumber ? 'meta/' : ''}unlink`, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`
@@ -114,13 +187,17 @@ export default function WhatsAppConfig() {
         throw new Error(error.message || 'Error al desvincular WhatsApp');
       }
 
-      toast.success('WhatsApp desvinculado');
+      const result = metaNumber ? await response.json() : null;
+      toast.success(result?.farewellQueued
+        ? '¡Hasta pronto! Desconectamos WhatsApp y dejamos una despedida en camino. Tus movimientos siguen guardados.'
+        : '👋 ¡Hasta pronto! Tu WhatsApp se desconectó de Gastos. Tus cuentas y movimientos siguen guardados. Puedes volver cuando quieras.', {duration: 6500});
+      setPending(null);
+      setPhoneNumber('+51');
       setShowUnlinkConfirm(false);
       // Actualizar el contexto
       await actualizarUsuario();
-    } catch (error: any) {
-      console.error(error);
-      toast.error(error.message || 'Error al desvincular WhatsApp');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Error al desvincular WhatsApp');
     } finally {
       setLoading(false);
     }
@@ -130,11 +207,11 @@ export default function WhatsAppConfig() {
     <div className="max-w-2xl mx-auto pb-10">
       <div className="mb-8">
         <h2 className="text-xl font-bold text-foreground mb-2 flex items-center gap-2">
-          <MessageCircle className="h-6 w-6" />
-          WhatsApp Bot
+          <img src="/gepres-asistente.png" alt="" width={44} height={44} className="rounded-full" />
+          Gepres Design en WhatsApp
         </h2>
         <p className="text-muted-foreground">
-          Registra gastos y consulta tu resumen directamente desde WhatsApp.
+          Conecta tu número personal al asistente de Gepres Design para gestionar Gastos por WhatsApp.
         </p>
       </div>
 
@@ -160,7 +237,7 @@ export default function WhatsAppConfig() {
               ) : (
                 <>
                   <AlertTriangle className="h-5 w-5 text-yellow-500" />
-                  WhatsApp No Vinculado
+                  {pending ? 'Confirmación pendiente' : 'WhatsApp sin vincular'}
                 </>
               )}
             </h3>
@@ -174,7 +251,7 @@ export default function WhatsAppConfig() {
                 </p>
                 {whatsappLink && (
                   <a
-                    href={whatsappLink}
+                    href={metaNumber ? whatsappLink + '?text=ayuda' : whatsappLink}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-2 px-4 py-2 bg-success hover:bg-success/90 text-white rounded-lg font-medium text-sm transition-all active:scale-95"
@@ -187,7 +264,9 @@ export default function WhatsAppConfig() {
               </>
             ) : (
               <p className="text-sm text-muted-foreground">
-                Vincula tu número para empezar a usar el bot de WhatsApp.
+                {pending
+                  ? 'Esperamos la confirmación de WhatsApp. El código dura 10 minutos y solo se usa una vez.'
+                  : 'Usa el número desde el que escribirás al asistente. Incluye el código de país.'}
               </p>
             )}
           </div>
@@ -225,21 +304,50 @@ export default function WhatsAppConfig() {
           </div>
           <form onSubmit={handleLink} className="p-4 space-y-4">
             <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1.5 block">
-                Número de WhatsApp
+              <label htmlFor="whatsapp-phone" className="text-xs font-medium text-muted-foreground mb-1.5 block">
+                Tu número de WhatsApp
               </label>
               <input
+                id="whatsapp-phone"
                 type="tel"
                 value={phoneNumber}
-                onChange={(e) => setPhoneNumber(e.target.value)}
+                onChange={(e) => {
+                  setPending(null);
+                  setPhoneNumber(e.target.value);
+                }}
                 placeholder="+51999999999"
                 className="w-full bg-transparent border-0 focus:outline-none focus:ring-0 text-base font-mono border-b border-border/50 pb-2"
-                disabled={!isPro}
+                disabled={!isPro || loading}
               />
               <p className="text-xs text-muted-foreground mt-1">
-                Incluye el código de país (ej: +51 para Perú)
+                {metaNumber
+                  ? 'Usa tu número personal con código de país, por ejemplo +51 para Perú.'
+                  : 'Incluye el código de país, por ejemplo +51 para Perú.'}
               </p>
             </div>
+            {pending && !pending.code && (
+              <p className="text-sm text-muted-foreground" role="status">
+                Si ya enviaste el mensaje desde {pending.phone}, espera la confirmación aquí.
+                Si todavía no lo enviaste, genera otro código. El nuevo reemplazará al anterior.
+              </p>
+            )}
+            {pending?.code && (
+              <div className="space-y-3" role="status">
+                <p className="text-sm text-muted-foreground">
+                  Envía el mensaje preparado a Gepres Design desde {pending.phone}. No compartas el código.
+                  Esta página se actualizará cuando el bot confirme el vínculo.
+                </p>
+                <a
+                  href={whatsappLink + '?text=' + encodeURIComponent('¡Hola, Gepres Design! Quiero conectar mi WhatsApp a Gastos para registrar mis movimientos.\n\nCódigo de vinculación: ' + pending.code)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-center gap-2 rounded-lg bg-success px-4 py-3 font-medium text-white"
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  Enviar código por WhatsApp
+                </a>
+              </div>
+            )}
             <button
               type="submit"
               disabled={loading || !isPro}
@@ -253,7 +361,7 @@ export default function WhatsAppConfig() {
               ) : (
                 <>
                   <Link2 className="h-4 w-4" />
-                  Vincular WhatsApp
+                  {pending ? 'Generar otro código' : 'Vincular WhatsApp'}
                 </>
               )}
             </button>
@@ -278,13 +386,13 @@ export default function WhatsAppConfig() {
       <Modal
         isOpen={showUnlinkConfirm}
         onClose={() => setShowUnlinkConfirm(false)}
-        title="¿Desvincular WhatsApp?"
+        title="¿Desconectar WhatsApp de Gastos?"
         size="sm"
         footer={
           <ModalFooterActions
             onCancel={() => setShowUnlinkConfirm(false)}
             onConfirm={handleUnlink}
-            confirmText={loading ? 'Desvinculando...' : 'Sí, desvincular'}
+            confirmText={loading ? 'Desconectando…' : 'Desconectar de Gastos'}
             confirmVariant="destructive"
             disabled={loading}
           />
@@ -298,7 +406,11 @@ export default function WhatsAppConfig() {
           </div>
           <div className="text-center">
             <p className="text-sm text-muted-foreground">
-              Al desvincular tu número, ya no podrás usar el bot de WhatsApp hasta que lo vincules nuevamente.
+              El número <strong>{usuario?.whatsappPhone}</strong> dejará de registrar y consultar datos en Gastos por este canal.
+            </p>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Conservas tus gastos, cuentas, saldos y plan. El chat seguirá en tu teléfono.
+              Para volver a usarlo, vincula tu número otra vez.
             </p>
           </div>
         </div>
@@ -307,6 +419,7 @@ export default function WhatsAppConfig() {
       {/* Instrucciones de Uso */}
       <div className="p-6 rounded-xl bg-muted/50 border border-border">
         <button
+          aria-expanded={showInstructions}
           onClick={() => setShowInstructions(!showInstructions)}
           className="w-full flex items-center justify-between text-left"
         >
@@ -323,6 +436,12 @@ export default function WhatsAppConfig() {
 
         {showInstructions && (
           <div className="mt-4 space-y-4 text-sm">
+            {metaNumber ? (
+              <p className="text-muted-foreground">
+                El número de Gepres Design es <strong>{metaNumber}</strong>. Envía el mensaje preparado desde tu WhatsApp personal y escribe <strong>ayuda</strong>. No compartas el código.
+                Puedes añadir un comentario a la foto de tu comprobante o dictar un gasto. Revisa el importe, la cuenta y la fecha antes de confirmar.
+              </p>
+            ) : (
             <div className="rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 p-3">
               <h4 className="font-medium text-amber-800 dark:text-amber-200 mb-1">
                 📲 Paso 1: Conéctate al bot (solo la primera vez)
@@ -352,27 +471,39 @@ export default function WhatsAppConfig() {
                   )}
                 </button>
               </div>
-              {/* <p className="text-[11px] text-amber-800/80 dark:text-amber-200/80 mt-2">
-                El código exacto lo muestra Twilio en{' '}
-                <em>Messaging → Try it out → WhatsApp Sandbox</em>. Sin este
-                paso, el bot no recibirá tus mensajes.
-              </p> */}
             </div>
+            )}
 
             <div>
               <h4 className="font-medium text-foreground mb-2">📝 Registrar un gasto</h4>
               <div className="bg-background p-3 rounded-lg font-mono text-xs space-y-1">
                 <div>"50 almuerzo"</div>
                 <div>"25.50 taxi"</div>
-                <div>"100 en supermercado"</div>
+                <div>"Gasté en comida 35.90 el 03-11-26 a las 8:14pm"</div>
+                <div>"12 pan del bolsillo"</div>
               </div>
             </div>
 
             <div>
               <h4 className="font-medium text-foreground mb-2">📊 Ver resumen del día</h4>
               <div className="bg-background p-3 rounded-lg font-mono text-xs">
-                "resumen"
+                "resumen hoy"
               </div>
+            </div>
+
+            <div>
+              <h4 className="font-medium text-foreground mb-2">Banco y bolsillo</h4>
+              <div className="bg-background p-3 rounded-lg font-mono text-xs space-y-1">
+                <div>saldo</div>
+                <div>pago habitual efectivo</div>
+                <div>retirar 50</div>
+                <div>depositar 20</div>
+                <div>abonar 100 al bolsillo</div>
+              </div>
+              <p className="mt-2 text-muted-foreground">
+                Un retiro pasa saldo del banco al bolsillo. Un depósito hace el recorrido inverso.
+                Un abono suma un ingreso nuevo. Solo cambia el registro en Gastos.
+              </p>
             </div>
 
             <div>
@@ -384,7 +515,7 @@ export default function WhatsAppConfig() {
 
             <div className="pt-2 border-t border-border">
               <p className="text-xs text-muted-foreground">
-                💡 <strong>Tip:</strong> El bot detecta automáticamente la categoría según las palabras clave en tu mensaje.
+                ¿Tienes una idea? Escribe <strong>mejora</strong> seguida de tu sugerencia. El asistente te pedirá confirmación antes de compartirla con el equipo. Evita incluir datos privados.
               </p>
             </div>
           </div>
