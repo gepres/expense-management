@@ -2,6 +2,8 @@
 
 > Documentación esencial para trabajar en el proyecto de Gestión de Gastos Personales.
 > **Para detalle extenso ver:** `docs/components.md`, `docs/testing.md`, `CHANGELOG.md`
+>
+> **Despliegues y tablero:** las reglas para agentes están en [`AGENTS.md`](./AGENTS.md). Nada se despliega sin un commit pusheado y cada despliegue referencia su SHA. Un push a `main` publica Hosting.
 
 **Versión**: 2.10.0 · **Última actualización**: 2026-05-22
 

@@ -29,7 +29,8 @@ import Button from '../common/Button';
 import ProBadge from '../common/ProBadge';
 import ConfirmationModal from '../common/ConfirmationModal';
 import QuotaAdjustModal from './QuotaAdjustModal';
-import { formatearFechaCorta, formatearMoneda } from '@utils/formatters';
+import { fmtAiUsd } from '@utils/aiCostReview';
+import { formatearFechaCorta } from '@utils/formatters';
 
 export default function CuentasProTab() {
   const { usuario } = useAuth();
@@ -61,7 +62,6 @@ export default function CuentasProTab() {
       try {
         const top = await AiUsageAdminService.getTopUsers(
           currentMonthKey(),
-          100,
         );
         const map: Record<string, AiUsageUserRow> = {};
         top.forEach((r) => {
@@ -335,7 +335,7 @@ export default function CuentasProTab() {
                   {usage ? (
                     <p className="text-sm font-semibold text-foreground">
                       {usage.totalTokens.toLocaleString('es-PE')} tok ·{' '}
-                      {formatearMoneda(usage.estimatedCostUsd, 'USD')}
+                      {fmtAiUsd(usage.estimatedCostUsd)}
                     </p>
                   ) : (
                     <p className="text-sm text-muted-foreground">—</p>

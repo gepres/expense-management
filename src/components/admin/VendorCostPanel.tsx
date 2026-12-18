@@ -8,7 +8,7 @@ import { useState, useEffect } from 'react';
 import { AiUsageAdminService } from '@services/aiUsageAdmin';
 import type { VendorCost, ProviderCost } from '@app-types';
 import { Loader2, ExternalLink, Banknote, Info } from 'lucide-react';
-import { formatearMoneda } from '@utils/formatters';
+import { fmtAiUsd } from '@utils/aiCostReview';
 
 const CONSOLAS = {
   anthropic: 'https://console.anthropic.com/settings/usage',
@@ -47,7 +47,7 @@ function ProviderRow({
       <div className="text-right flex-shrink-0">
         {cost.enabled && cost.amountUsd !== undefined ? (
           <p className="text-base font-bold text-foreground">
-            {formatearMoneda(cost.amountUsd, 'USD')}
+            {fmtAiUsd(cost.amountUsd)}
           </p>
         ) : (
           <a
@@ -71,8 +71,6 @@ export default function VendorCostPanel({ mes }: { mes: string }) {
 
   useEffect(() => {
     let activo = true;
-    setLoading(true);
-    setErr(null);
     AiUsageAdminService.getVendorCost(mes)
       .then((d) => activo && setData(d))
       .catch(
@@ -91,13 +89,12 @@ export default function VendorCostPanel({ mes }: { mes: string }) {
       <div className="flex items-center gap-2 mb-1">
         <Banknote className="h-4 w-4 text-emerald-500" />
         <h3 className="text-sm font-bold text-foreground">
-          Gasto real facturado · {mes}
+          Facturación de la organización · {mes}
         </h3>
       </div>
       <p className="text-[11px] text-muted-foreground mb-3 flex items-start gap-1">
         <Info className="h-3 w-3 mt-0.5 flex-shrink-0" />
-        Es el gasto del periodo según el proveedor, <strong>no</strong> el
-        crédito restante (ese solo se ve en su consola).
+        Los proveedores pueden incluir otros proyectos de la organización. Consulta el consumo estimado de Gastos por separado.
       </p>
 
       {loading ? (
@@ -114,7 +111,7 @@ export default function VendorCostPanel({ mes }: { mes: string }) {
             consolaUrl={CONSOLAS.anthropic}
           />
           <ProviderRow
-            nombre="OpenAI (Whisper / imágenes)"
+            nombre="OpenAI (audio e imágenes)"
             cost={data.openai}
             consolaUrl={CONSOLAS.openai}
           />

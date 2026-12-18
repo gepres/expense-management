@@ -57,6 +57,7 @@ function firestoreToAccount(id: string, data: AccountFirestore): Account {
     userId: data.userId,
     name: data.name,
     type: data.type,
+    cardType: data.cardType,
     bank: data.bank,
     currency: data.currency,
     icon: data.icon,
@@ -65,6 +66,7 @@ function firestoreToAccount(id: string, data: AccountFirestore): Account {
     initialCashBalance: data.initialCashBalance ?? 0,
     bankBalance: data.bankBalance ?? 0,
     cashBalance: data.cashBalance ?? 0,
+    reconciliation: data.reconciliation,
     includeInTotal: data.includeInTotal,
     isDefault: data.isDefault,
     status: data.status,
@@ -74,29 +76,25 @@ function firestoreToAccount(id: string, data: AccountFirestore): Account {
   };
 }
 
+const EMPTY_ACCOUNTS: Account[] = [];
+const SIGNED_OUT: Estado<Account[]> = { data: EMPTY_ACCOUNTS, estado: 'success', error: null };
+const LOADING: Estado<Account[]> = { data: null, estado: 'loading', error: null };
+
 export function useAccounts(): UseAccountsReturn {
   const { usuario } = useAuth();
-  const [accounts, setAccounts] = useState<Account[]>([]);
-  const [estado, setEstado] = useState<Estado<Account[]>>({
-    data: null,
-    estado: 'idle',
-    error: null,
-  });
+  const uid = usuario?.id;
+  const [result, setResult] = useState<{ uid: string; state: Estado<Account[]> }>();
+  // Nunca mostrar las cuentas de la sesión anterior mientras llega el nuevo catálogo.
+  const estado = !uid ? SIGNED_OUT : result?.uid === uid ? result.state : LOADING;
+  const accounts = estado.data ?? EMPTY_ACCOUNTS;
 
   // ==========================================================================
   // REALTIME LISTENER
   // ==========================================================================
 
   useEffect(() => {
-    if (!usuario) {
-      setAccounts([]);
-      setEstado({ data: [], estado: 'success', error: null });
-      return;
-    }
-
-    setEstado((prev) => ({ ...prev, estado: 'loading' }));
-
-    const q = query(collection(db, 'accounts'), where('userId', '==', usuario.id));
+    if (!uid) return;
+    const q = query(collection(db, 'accounts'), where('userId', '==', uid));
 
     const unsub: Unsubscribe = onSnapshot(
       q,
@@ -104,18 +102,17 @@ export function useAccounts(): UseAccountsReturn {
         const items = snapshot.docs.map((doc) =>
           firestoreToAccount(doc.id, doc.data() as AccountFirestore),
         );
-        setAccounts(items);
-        setEstado({ data: items, estado: 'success', error: null });
+        setResult({ uid, state: { data: items, estado: 'success', error: null } });
       },
       (error) => {
         console.error('[useAccounts] Listener error:', error);
-        setEstado({ data: null, estado: 'error', error: error.message });
+        setResult({ uid, state: { data: null, estado: 'error', error: error.message } });
         toast.error('Error al sincronizar cuentas');
       },
     );
 
     return () => unsub();
-  }, [usuario]);
+  }, [uid]);
 
   // ==========================================================================
   // DERIVADOS

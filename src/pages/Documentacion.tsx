@@ -3,9 +3,10 @@
  * Vista para mostrar ejemplos de componentes (Modal, Button, etc.)
  */
 
-import { useState } from 'react';
+import { useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Book, ChevronRight, Code } from 'lucide-react';
-import { PillButton } from '@components/common/Button';
+import Button from '@components/common/Button';
 
 // Importar ejemplos
 import { ButtonExamples } from './ButtonExamples';
@@ -42,7 +43,8 @@ import { Layout, Table as TableIcon, List, CreditCard, AlertCircle, ToggleLeft, 
 type Section = 'intro' | 'buttons' | 'modals' | 'forms' | 'loading' | 'cards' | 'banners' | 'tables' | 'lists' | 'tableios' | 'alerts' | 'confirmations' | 'switches' | 'budgetmonitor' | 'installpwa' | 'editnamemodal' | 'customloader' | 'segmentedcontrol' | 'toast' | 'actionsheet' | 'badge' | 'searchbar' | 'swipeable' | 'emptystate' | 'chip' | 'datepicker' | 'stepper' | 'progressbar' | 'statcard' | 'dashboardwidgets';
 
 export default function Documentacion() {
-  const [activeSection, setActiveSection] = useState<Section>('intro');
+  const [params, setParams] = useSearchParams();
+  const mobileNav = useRef<HTMLDivElement>(null);
 
   const sections = [
     { id: 'intro' as Section, label: 'Introducción', icon: Book },
@@ -76,6 +78,19 @@ export default function Documentacion() {
     { id: 'statcard' as Section, label: 'Stat Card', icon: BarChart2 },
     { id: 'dashboardwidgets' as Section, label: 'Dashboard Widgets', icon: Zap },
   ];
+  const activeSection = sections.find(({ id }) => id === params.get('section'))?.id ?? 'intro';
+  useEffect(() => {
+    const nav = mobileNav.current;
+    const selected = nav?.querySelector<HTMLButtonElement>('[aria-current="true"]');
+    if (nav && selected) nav.scrollLeft = selected.offsetLeft - (nav.clientWidth - selected.offsetWidth) / 2;
+  }, [activeSection]);
+
+  function setActiveSection(section: Section) {
+    const next = new URLSearchParams(params);
+    if (section === 'intro') next.delete('section');
+    else next.set('section', section);
+    setParams(next, { replace: true });
+  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -111,6 +126,7 @@ export default function Documentacion() {
                   return (
                     <button
                       key={section.id}
+                      aria-current={isActive}
                       onClick={() => setActiveSection(section.id)}
                       className={`
                         w-full flex items-center justify-between px-4 py-3 rounded-xl
@@ -135,24 +151,26 @@ export default function Documentacion() {
           </aside>
 
           {/* Mobile Pills Navigation */}
-          <div className="lg:hidden col-span-1">
-            <div className="flex gap-2 overflow-x-auto pb-2 -mx-4 px-4">
+          <div className="lg:hidden col-span-1 min-w-0">
+            <div ref={mobileNav} className="relative flex gap-2 overflow-x-auto pb-2 -mx-4 px-4">
               {sections.map((section) => (
-                <PillButton
+                <Button
                   key={section.id}
-                  selected={activeSection === section.id}
+                  pill
+                  aria-current={activeSection === section.id}
+                  variant={activeSection === section.id ? 'primary' : 'outline'}
                   onClick={() => setActiveSection(section.id)}
                   size="sm"
                   className="whitespace-nowrap"
                 >
                   {section.label}
-                </PillButton>
+                </Button>
               ))}
             </div>
           </div>
 
           {/* Content */}
-          <main className="lg:col-span-3">
+          <main className="min-w-0 lg:col-span-3">
             <div className="bg-card rounded-2xl border border-border p-6 lg:p-8">
               {activeSection === 'intro' && <IntroSection />}
               {activeSection === 'buttons' && <ButtonExamples />}

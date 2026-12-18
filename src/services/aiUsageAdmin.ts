@@ -18,6 +18,7 @@ import {
   Timestamp,
 } from 'firebase/firestore';
 import { db, auth } from './firebase';
+import { reviewRollup, reviewUsers, type LegacyReview } from '@utils/aiCostReview';
 import type {
   AiUsageRollup,
   AiUsageUserRow,
@@ -69,11 +70,27 @@ export function shiftMonthKey(mes: string, delta: number): string {
   return currentMonthKey(d);
 }
 
+// El historial anterior a la transición se valora una vez por sesión de administración.
+let cache: { uid: string; expires: number; data: Promise<LegacyReview> } | undefined;
+function legacyReview(mes: string): Promise<LegacyReview> {
+  if (mes > '2026-12') return Promise.resolve({ rows: [], byEvent: {} });
+  const uid = auth.currentUser?.uid;
+  if (!uid) return Promise.reject(new Error('No hay sesión activa'));
+  if (!cache || uid !== cache.uid || cache.expires < Date.now()) {
+    const data = adminFetch<LegacyReview>('/ai-usage/legacy-review');
+    cache = { uid, data, expires: Date.now() + 900_000 };
+    void data.catch(() => { if (cache?.data === data) cache = undefined; });
+  }
+  return cache.data;
+}
+
 export const AiUsageAdminService = {
   /** Consumo autogenerado del aplicativo en el mes. */
   async getAppMonthly(mes: string): Promise<AiUsageRollup | null> {
-    const snap = await getDoc(doc(db, 'aiUsageAppMonthly', mes));
-    return snap.exists() ? (snap.data() as AiUsageRollup) : null;
+    const [snap, review] = await Promise.all([
+      getDoc(doc(db, 'aiUsageAppMonthly', mes)), legacyReview(mes),
+    ]);
+    return reviewRollup(snap.exists() ? (snap.data() as AiUsageRollup) : null, mes, review);
   },
 
   /** Rollup de un usuario en el mes. */
@@ -85,23 +102,22 @@ export const AiUsageAdminService = {
     return snap.exists() ? (snap.data() as AiUsageRollup) : null;
   },
 
-  /** Top usuarios por tokens o costo en el mes. */
+  /** El orden y el límite se aplican después del recálculo del mes completo. */
   async getTopUsers(
     mes: string,
-    max = 15,
+    max?: number,
     sortBy: AiUsageSortBy = 'totalTokens',
   ): Promise<AiUsageUserRow[]> {
     const q = query(
       collection(db, 'aiUsageMonthly'),
       where('mes', '==', mes),
-      orderBy(sortBy, 'desc'),
-      fbLimit(max),
     );
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({
+    const [snap, review] = await Promise.all([getDocs(q), legacyReview(mes)]);
+    const users = snap.docs.map((d) => ({
       docId: d.id,
       ...(d.data() as Omit<AiUsageUserRow, 'docId'>),
     }));
+    return reviewUsers(mes, users, review, sortBy).slice(0, max);
   },
 
   /** Límites de cuota IA por rol (efectivos + origen + defaults env). */
@@ -143,6 +159,10 @@ export const AiUsageAdminService = {
   },
 
   /** Modelos de IA en uso por grupo (data real resuelta desde env del backend). */
+  async updateModel(change:{key:string;model:string;version:number}):Promise<ModelConfigResponse>{
+    return adminFetch('/ai-usage/models',{method:'PUT',body:JSON.stringify(change)});
+  },
+
   async getModelConfig(): Promise<ModelConfigResponse> {
     return adminFetch<ModelConfigResponse>('/ai-usage/models');
   },
@@ -166,10 +186,10 @@ export const AiUsageAdminService = {
     const q = query(
       collection(db, 'aiUsageEvents'),
       ...filtros,
-      orderBy('createdAt', 'asc'),
+      orderBy('createdAt', 'desc'),
       fbLimit(max),
     );
-    const snap = await getDocs(q);
+    const [snap, review] = await Promise.all([getDocs(q), legacyReview(currentMonthKey(desde))]);
     return snap.docs.map((d) => {
       const x = d.data() as {
         createdAt?: Timestamp;
@@ -179,7 +199,7 @@ export const AiUsageAdminService = {
       return {
         createdAt: x.createdAt?.toDate() ?? new Date(0),
         totalTokens: x.totalTokens ?? 0,
-        estimatedCostUsd: x.estimatedCostUsd ?? 0,
+        estimatedCostUsd: review.byEvent[d.id] ?? x.estimatedCostUsd ?? 0,
       };
     });
   },

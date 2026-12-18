@@ -11,9 +11,11 @@ import { SegmentedControl } from '@components/common/SegmentedControl';
 import SolicitudesProTab from './SolicitudesProTab';
 import CuentasProTab from './CuentasProTab';
 import ConsumoIATab from './ConsumoIATab';
+import WhatsAppFeedbackTab from './WhatsAppFeedbackTab';
 import DiagnosticoTab from './DiagnosticoTab';
+import ProgramadosStatus from './ProgramadosStatus';
 
-type Tab = 'solicitudes' | 'cuentas' | 'consumo' | 'diagnostico';
+type Tab = 'solicitudes' | 'cuentas' | 'consumo' | 'diagnostico' | 'sugerencias';
 
 export default function AdminDashboard() {
   const { isAdmin } = useAuth();
@@ -40,7 +42,7 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      <div className="mb-6">
+      <div className="mb-6 overflow-x-auto">
         <SegmentedControl
           fullWidth
           value={tab}
@@ -50,15 +52,18 @@ export default function AdminDashboard() {
             { value: 'cuentas', label: 'Cuentas PRO' },
             { value: 'consumo', label: 'Consumo IA' },
             { value: 'diagnostico', label: 'Diagnóstico' },
+            { value: 'sugerencias', label: 'Sugerencias' },
           ]}
         />
       </div>
 
+      <ProgramadosStatus showDetails={tab === 'diagnostico'} />
       <div className="bg-card rounded-lg border shadow-sm p-5">
         {tab === 'solicitudes' && <SolicitudesProTab />}
         {tab === 'cuentas' && <CuentasProTab />}
         {tab === 'consumo' && <ConsumoIATab />}
         {tab === 'diagnostico' && <DiagnosticoTab />}
+        {tab === 'sugerencias' && <WhatsAppFeedbackTab />}
       </div>
     </div>
   );

@@ -6,7 +6,7 @@
  * desplegadas (`firebase deploy --only firestore`).
  */
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   AiUsageAdminService,
   currentMonthKey,
@@ -18,8 +18,7 @@ import type {
   AiUsageUserRow,
   AiUsageBucketStat,
   AiUsageSortBy,
-  AiUsageEventLite,
-  ModelGroup,
+  ModelConfigResponse,
   QuotaConfig,
   Usuario,
 } from '@app-types';
@@ -35,12 +34,12 @@ import {
   Download,
   FileText,
   FileJson,
-  Settings,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { SegmentedControl } from '@components/common/SegmentedControl';
-import { formatearMoneda } from '@utils/formatters';
+import { fmtAiUsd, totalRows } from '@utils/aiCostReview';
+import { AiCostSummary, AiModelPanel } from './AiModelPanel';
 import {
   buildConsumoIAMarkdown,
   buildConsumoIAJson,
@@ -56,7 +55,7 @@ import QuotaConfigEditor from './QuotaConfigEditor';
 import QuotaAdjustModal from './QuotaAdjustModal';
 import VendorCostPanel from './VendorCostPanel';
 
-const TOP_FETCH = 100;
+
 const TOP_SHOW = 15;
 const TREND_MESES = 6;
 const TREND_SEMANAS = 8;
@@ -95,24 +94,6 @@ function lastInstantOfMonthUTC(mes: string): Date {
   return new Date(Date.UTC(y, m, 0, 23, 59, 59, 999));
 }
 
-function mergeBuckets(
-  rows: Array<Record<string, AiUsageBucketStat> | undefined>,
-): Record<string, AiUsageBucketStat> {
-  const out: Record<string, AiUsageBucketStat> = {};
-  for (const map of rows) {
-    if (!map) continue;
-    for (const [k, v] of Object.entries(map)) {
-      const cur = out[k] ?? { tokens: 0, calls: 0, costUsd: 0 };
-      out[k] = {
-        tokens: cur.tokens + (v?.tokens ?? 0),
-        calls: cur.calls + (v?.calls ?? 0),
-        costUsd: cur.costUsd + (v?.costUsd ?? 0),
-      };
-    }
-  }
-  return out;
-}
-
 function BreakdownList({
   titulo,
   data,
@@ -142,10 +123,13 @@ function BreakdownList({
       <div className="space-y-2">
         {entries.map(([k, v]) => (
           <div key={k}>
-            <div className="flex justify-between text-xs mb-1">
-              <span className="text-foreground">{k}</span>
+            <div className="flex flex-wrap justify-between gap-x-2 text-xs mb-1">
+              <span className="break-all text-foreground">{k}</span>
               <span className="text-muted-foreground">
-                {fmtTok(v.tokens)} tok · {formatearMoneda(v.costUsd, 'USD')}
+                {v.calls} llam. · {fmtTok(v.tokens)} tok · {fmtAiUsd(v.costUsd)}
+                {!!v.timedCalls && <span className="block text-right text-[11px]">
+                  {((v.latencyMs ?? 0) / v.timedCalls / 1000).toLocaleString('es-PE',{maximumFractionDigits:2})} s de media en {v.timedCalls} · {v.backupCalls ?? 0} con respaldo
+                </span>}
               </span>
             </div>
             <div className="w-full bg-muted rounded-full h-1.5">
@@ -185,7 +169,7 @@ function StatCard({
         <span className="text-sm font-normal text-muted-foreground">tok</span>
       </p>
       <p className="text-xs text-muted-foreground mt-1">
-        {formatearMoneda(rollup?.estimatedCostUsd ?? 0, 'USD')} ·{' '}
+        {fmtAiUsd(rollup?.estimatedCostUsd ?? 0)} ·{' '}
         {(rollup?.calls ?? 0).toLocaleString('es-PE')} llamadas
       </p>
     </div>
@@ -214,10 +198,19 @@ export default function ConsumoIATab() {
   const [trendLoading, setTrendLoading] = useState(true);
   const [markerLabels, setMarkerLabels] = useState<string[]>([]);
   const [trendAviso, setTrendAviso] = useState<string | null>(null);
-  const [modelGroups, setModelGroups] = useState<ModelGroup[] | null>(null);
+  const [modelConfig, setModelConfig] = useState<ModelConfigResponse | null>(null);
+  const modelGroups = modelConfig?.groups ?? null;
   const [modelNota, setModelNota] = useState<string>('');
 
+  const [revision, refresh] = useState(0);
+  const request = useRef(0);
+  const cancelLoad = useCallback(() => { request.current += 1; }, []);
   const load = useCallback(async () => {
+    const seq = ++request.current;
+    setApp(null);
+    setTopUsers([]);
+    setNames({});
+
     setLoading(true);
     setError(null);
     setTopError(null);
@@ -225,69 +218,51 @@ export default function ConsumoIATab() {
       // 1) App rollup: lectura de UN doc, no necesita índice. Si esto
       //    falla es un problema real (rules sin desplegar / permisos).
       try {
-        setApp(await AiUsageAdminService.getAppMonthly(mes));
+        const a = await AiUsageAdminService.getAppMonthly(mes);
+        if (seq !== request.current) return;
+        setApp(a);
       } catch (err) {
+        if (seq !== request.current) return;
         const msg = err instanceof Error ? err.message : '';
         setError(
           /permission|insufficient/i.test(msg)
-            ? 'Sin permiso para leer el consumo IA. Despliega las reglas Firestore (firebase deploy --only firestore:rules).'
+            ? 'Se requiere acceso de administración para consultar el consumo.'
             : `No se pudo cargar el consumo del aplicativo: ${msg}`,
         );
       }
 
-      // 2) Top usuarios: requiere índice compuesto. Si está
-      //    construyéndose, NO tumbamos toda la pestaña.
       try {
-        const top = await AiUsageAdminService.getTopUsers(
-          mes,
-          TOP_FETCH,
-          sortBy,
-        );
+        const top = await AiUsageAdminService.getTopUsers(mes, undefined, sortBy);
+        if (seq !== request.current) return;
         setTopUsers(top);
         const ids = top.slice(0, TOP_SHOW).map((r) => r.userId);
-        setNames(ids.length ? await authService.getUsersByIds(ids) : {});
-      } catch (err) {
-        setTopUsers([]);
-        setNames({});
-        const msg = err instanceof Error ? err.message : '';
-        setTopError(
-          /index is currently building|requires an index/i.test(msg)
-            ? 'El índice de Firestore aún se está construyendo. Vuelve en unos minutos (Firebase Console → Firestore → Indexes).'
-            : `No se pudo cargar el top de usuarios: ${msg}`,
-        );
+        const users = ids.length ? await authService.getUsersByIds(ids).catch(() => ({})) : {};
+        if (seq !== request.current) return;
+        setNames(users);
+      } catch {
+        if (seq !== request.current) return;
+        setTopError('No se pudo cargar el consumo de los usuarios. Vuelve a intentarlo.');
       }
       // 3) Límites de cuota (para % y alertas por usuario). Best-effort:
       //    si falla, simplemente no se muestran los indicadores.
       try {
-        setQuotaCfg((await AiUsageAdminService.getQuotaConfig()).config);
+        const q = await AiUsageAdminService.getQuotaConfig();
+        if (seq === request.current) setQuotaCfg(q.config);
       } catch {
         /* sin config → sin indicadores de cuota */
       }
     } finally {
-      setLoading(false);
+      if (seq === request.current) setLoading(false);
     }
   }, [mes, sortBy]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+    return cancelLoad;
+  }, [load, revision, cancelLoad]);
 
-  const usuariosAgg = useMemo<AiUsageRollup | null>(() => {
-    if (topUsers.length === 0) return null;
-    return {
-      mes,
-      totalTokens: topUsers.reduce((s, r) => s + (r.totalTokens || 0), 0),
-      inputTokens: topUsers.reduce((s, r) => s + (r.inputTokens || 0), 0),
-      outputTokens: topUsers.reduce((s, r) => s + (r.outputTokens || 0), 0),
-      estimatedCostUsd: topUsers.reduce(
-        (s, r) => s + (r.estimatedCostUsd || 0),
-        0,
-      ),
-      calls: topUsers.reduce((s, r) => s + (r.calls || 0), 0),
-      byFeature: mergeBuckets(topUsers.map((r) => r.byFeature)),
-      byProvider: mergeBuckets(topUsers.map((r) => r.byProvider)),
-    };
-  }, [topUsers, mes]);
+  const usuariosAgg = useMemo(() => totalRows(mes, topUsers), [mes, topUsers]);
+  const summary = useMemo(() => totalRows(mes, app ? [app, usuariosAgg] : [usuariosAgg]), [app, usuariosAgg, mes]);
 
   const hoyMes = currentMonthKey();
   const esMesActual = mes === hoyMes;
@@ -313,10 +288,8 @@ export default function ConsumoIATab() {
           const pts = await Promise.all(
             meses.map(async (m) => {
               const [appM, usersM] = await Promise.all([
-                AiUsageAdminService.getAppMonthly(m).catch(() => null),
-                AiUsageAdminService.getTopUsers(m, 100, 'totalTokens').catch(
-                  () => [] as AiUsageUserRow[],
-                ),
+                AiUsageAdminService.getAppMonthly(m),
+                AiUsageAdminService.getTopUsers(m),
               ]);
               const uTok = usersM.reduce((s, r) => s + (r.totalTokens || 0), 0);
               const uCost = usersM.reduce(
@@ -358,7 +331,7 @@ export default function ConsumoIATab() {
             desde,
             fin,
             EVENTS_MAX,
-          ).catch(() => [] as AiUsageEventLite[]);
+          );
           if (cancel) return;
           const acc = new Map<string, { tokens: number; costUsd: number }>();
           for (const ev of eventos) {
@@ -394,6 +367,11 @@ export default function ConsumoIATab() {
             );
           }
         }
+      } catch {
+        if (!cancel) {
+          setTrend([]);
+          setTrendAviso('No se pudo completar la tendencia para este periodo.');
+        }
       } finally {
         if (!cancel) setTrendLoading(false);
       }
@@ -401,25 +379,25 @@ export default function ConsumoIATab() {
     return () => {
       cancel = true;
     };
-  }, [granularity, mes, esMesActual]);
+  }, [granularity, mes, esMesActual, revision]);
 
-  // Config de modelos REAL (resuelta por el backend desde env). Una vez.
+  // Configuración compartida y cambios del panel.
   useEffect(() => {
     let cancel = false;
     void (async () => {
       try {
         const res = await AiUsageAdminService.getModelConfig();
         if (cancel) return;
-        setModelGroups(res.groups);
+        setModelConfig(res);
         setModelNota(res.nota);
       } catch {
-        if (!cancel) setModelGroups([]); // sin permiso/endpoint → oculta tarjeta
+        if (!cancel) { setModelConfig({groups:[],nota:''}); setModelNota('Vuelve a cargar el panel para consultar los modelos.'); }
       }
     })();
     return () => {
       cancel = true;
     };
-  }, []);
+  }, [revision]);
   const warnPct = quotaCfg?.warnPct ?? 80;
 
   // % de cuota usada por usuario, según su rol y los límites de config.
@@ -437,7 +415,7 @@ export default function ConsumoIATab() {
     if (!role) return null;
     if (role === 'admin') return { kind: 'unlimited' };
     const limit =
-      role === 'pro' ? quotaCfg.proTokens : quotaCfg.standardTokens;
+      role === 'pro' ? quotaCfg.proTokens : role === 'promocional' ? quotaCfg.promocionalTokens : quotaCfg.standardTokens;
     if (!limit || limit <= 0) return null;
     const pct = Math.min(100, Math.round((used / limit) * 100));
     return {
@@ -461,6 +439,7 @@ export default function ConsumoIATab() {
         mes,
         app,
         usuarios: usuariosAgg,
+        groups: modelGroups ?? [],
         topUsers,
         names,
         generadoEn: new Date().toISOString(),
@@ -510,7 +489,7 @@ export default function ConsumoIATab() {
             <ChevronRight className="h-4 w-4" />
           </button>
           <button
-            onClick={() => void load()}
+            onClick={() => refresh(v => v + 1)}
             className="p-2 rounded-lg hover:bg-accent text-muted-foreground ml-1"
             aria-label="Refrescar"
           >
@@ -531,6 +510,7 @@ export default function ConsumoIATab() {
             <button
               onClick={() => setExportOpen((v) => !v)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-sm text-foreground hover:bg-accent"
+              disabled={loading || !!error || !!topError}
               aria-haspopup="menu"
               aria-expanded={exportOpen}
               title="Exportar consumo IA para análisis"
@@ -577,8 +557,8 @@ export default function ConsumoIATab() {
         </div>
       </div>
 
-      <VendorCostPanel mes={mes} />
 
+      {!loading && !error && !topError && <AiCostSummary total={summary} />}
       <ConsumoIATrendChart
         data={trend}
         metric={metric}
@@ -589,73 +569,8 @@ export default function ConsumoIATab() {
         aviso={trendAviso}
       />
 
-      {/* Modelos por feature (data real del backend) + bitácora de cambios */}
-      <div className="bg-card border border-border rounded-xl p-5">
-        <h3 className="text-sm font-bold text-foreground flex items-center gap-2 mb-4">
-          <Settings className="h-4 w-4 text-indigo-500" />
-          Modelos por feature y cambios recientes
-        </h3>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div>
-            <p className="text-xs font-semibold text-muted-foreground mb-2">
-              Configuración actual{' '}
-              <span className="font-normal opacity-70">(en uso, en vivo)</span>
-            </p>
-            {modelGroups === null ? (
-              <div className="flex items-center gap-2 text-xs text-muted-foreground py-1">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" /> Cargando…
-              </div>
-            ) : modelGroups.length === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                No disponible (requiere backend actualizado).
-              </p>
-            ) : (
-              <div className="space-y-1.5">
-                {modelGroups.map((g) => (
-                  <div
-                    key={g.key}
-                    className="flex justify-between gap-3 text-xs"
-                    title={`${g.env} · ${g.features.join(', ')}`}
-                  >
-                    <span className="text-foreground">{g.grupo}</span>
-                    <span className="text-muted-foreground text-right font-mono">
-                      {g.modelo}
-                    </span>
-                  </div>
-                ))}
-                {modelNota && (
-                  <p className="text-[11px] text-muted-foreground/80 pt-1.5">
-                    {modelNota}
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-          <div>
-            <p className="text-xs font-semibold text-muted-foreground mb-2">
-              Cambios de modelo
-            </p>
-            <div className="space-y-2.5">
-              {MODEL_CHANGELOG.map((c) => (
-                <div key={`${c.fecha}-${c.titulo}`} className="text-xs">
-                  <p className="text-foreground font-medium">
-                    {c.fecha} · {c.titulo}
-                  </p>
-                  {c.detalle && (
-                    <p className="text-muted-foreground mt-0.5">{c.detalle}</p>
-                  )}
-                  <p className="text-muted-foreground mt-0.5">
-                    Afecta: {c.afecta.join(', ')}{' '}
-                    <span className="opacity-70">
-                      (todos los usuarios de esas funciones)
-                    </span>
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
+      <AiModelPanel groups={modelGroups} note={modelConfig?.nota || modelNota} config={modelConfig} onUpdate={setModelConfig} />
+      <VendorCostPanel key={mes + revision} mes={mes} />
 
       {error && (
         <div className="rounded-lg p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 text-sm flex items-start gap-2">
@@ -664,12 +579,13 @@ export default function ConsumoIATab() {
         </div>
       )}
 
-      {loading && !app && topUsers.length === 0 ? (
+      {topError && <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">{topError}</p>}
+      {loading ? (
         <div className="flex justify-center py-12">
           <Loader2 className="w-8 h-8 animate-spin text-primary" />
         </div>
       ) : (
-        <div className={loading ? 'opacity-60' : ''}>
+        <div hidden={!!topError || !!error}>
           {/* App vs Usuarios */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <StatCard
@@ -680,7 +596,7 @@ export default function ConsumoIATab() {
             />
             <StatCard
               icon={Users}
-              label={`Consumo de usuarios (top ${TOP_SHOW <= topUsers.length ? TOP_FETCH : topUsers.length})`}
+              label={`Consumo de usuarios (${topUsers.length})`}
               rollup={usuariosAgg}
               accent="text-indigo-500"
             />
@@ -714,12 +630,7 @@ export default function ConsumoIATab() {
                 Top usuarios del mes
               </h3>
             </div>
-            {topError ? (
-              <p className="p-6 text-sm text-amber-700 dark:text-amber-300 text-center flex items-center justify-center gap-2">
-                <AlertCircle className="h-4 w-4 flex-shrink-0" />
-                {topError}
-              </p>
-            ) : topUsers.length === 0 ? (
+            {topUsers.length === 0 ? (
               <p className="p-6 text-sm text-muted-foreground text-center">
                 Sin consumo de usuarios este mes.
               </p>
@@ -728,7 +639,8 @@ export default function ConsumoIATab() {
                 {topUsers.slice(0, TOP_SHOW).map((r, i) => {
                   const u = names[r.userId];
                   const abierto = expandido === r.userId;
-                  const ci = cuotaInfo(r.userId, r.totalTokens);
+                  const used = r.quotaUsed ?? Math.max(0, r.totalTokens - (r.nonQuotaTokens ?? 0));
+                  const ci = cuotaInfo(r.userId, used);
                   return (
                     <div key={r.docId}>
                       <button
@@ -789,7 +701,7 @@ export default function ConsumoIATab() {
                             {fmtTok(r.totalTokens)} tok
                           </p>
                           <p className="text-[11px] text-muted-foreground">
-                            {formatearMoneda(r.estimatedCostUsd, 'USD')} ·{' '}
+                            {fmtAiUsd(r.estimatedCostUsd)} ·{' '}
                             {r.calls} llam.
                           </p>
                         </div>
@@ -806,7 +718,7 @@ export default function ConsumoIATab() {
                                 userId: r.userId,
                                 nombre:
                                   u?.nombre ?? u?.email ?? r.userId,
-                                used: r.totalTokens,
+                                used,
                               })
                             }
                             className="mt-3 text-xs font-medium text-primary hover:underline"

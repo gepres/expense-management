@@ -11,6 +11,7 @@ import { fetchOrThrowOffline } from '@utils/api-errors';
 import type {
   Account,
   CreateAccountDto,
+  ReconciliationPage,
   UpdateAccountDto,
 } from '@app-types';
 
@@ -108,6 +109,36 @@ export const AccountsService = {
     await fetchWithAuth<{ success: boolean }>(`/accounts/${id}${qs}`, {
       method: 'DELETE',
     });
+  },
+
+  listReconciliations(id: string, before?: number): Promise<ReconciliationPage> {
+    const query = before === undefined ? '' : `?before=${before}`;
+    return fetchWithAuth<ReconciliationPage>(
+      `/accounts/${encodeURIComponent(id)}/reconciliations${query}`,
+    );
+  },
+
+  async reconcile(
+    account: Account,
+    bankBalance: string,
+    cashBalance: string,
+    scope?: 'cash',
+  ): Promise<Account> {
+    const raw = await fetchWithAuth<Account & { createdAt: string; updatedAt: string }>(
+      `/accounts/${encodeURIComponent(account.id)}/reconcile`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          scope,
+          bankBalance,
+          cashBalance,
+          expectedBankBalance: account.bankBalance.toFixed(2),
+          expectedCashBalance: account.cashBalance.toFixed(2),
+          expectedUpdatedAt: account.updatedAt.toISOString(),
+        }),
+      },
+    );
+    return deserializeAccount(raw);
   },
 
   async recalculate(id: string): Promise<Account> {

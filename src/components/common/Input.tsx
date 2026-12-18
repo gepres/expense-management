@@ -16,6 +16,7 @@
 import { useState, useEffect, useRef } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { AlertCircle, CheckCircle2, ChevronDown } from 'lucide-react';
+import { HelpTooltip } from './HelpTooltip';
 
 // ========================================
 // INPUT BÁSICO
@@ -76,11 +77,7 @@ export const Input = ({
     ...props
   }: InputProps & { ref?: React.Ref<HTMLInputElement> }) => {
     const [isFocused, setIsFocused] = useState(false);
-    const [hasValue, setHasValue] = useState(!!value);
-
-    useEffect(() => {
-      setHasValue(!!value);
-    }, [value]);
+    const hasValue = !!value;
 
     // Variantes de estilo base
     const variantClasses = {
@@ -345,7 +342,6 @@ export const TextArea = ({
               if (typeof ref === 'function') {
                 ref(node);
               } else if (ref) {
-                // @ts-ignore
                 ref.current = node;
               }
             }}
@@ -573,6 +569,7 @@ export function InputGroup({ children, title, description, className = '', divid
 
 export interface InputRowProps {
   label: string;
+  help?: { id: string; content: React.ReactNode };
   icon?: LucideIcon;
   iconColor?: string;
   iconClassName?: string;
@@ -587,6 +584,7 @@ export interface InputRowProps {
  */
 export function InputRow({
   label,
+  help,
   icon: Icon,
   iconColor,
   iconClassName = '',
@@ -604,12 +602,19 @@ export function InputRow({
       )}
 
       {/* Contenido */}
-      <div className="flex-1 flex items-center justify-between gap-3">
+      <div className={`flex-1 flex items-center justify-between ${help ? 'min-w-0 flex-wrap gap-x-2' : 'gap-3'}`}>
         <div className="flex-shrink-0">
-          <p className="text-sm font-medium text-foreground">{label}</p>
+          <p className={`text-sm font-medium text-foreground ${help ? 'flex items-center' : ''}`}>
+            {label}
+            {help && (
+              <HelpTooltip id={help.id} label={`Ayuda para ${label}`}>
+                {help.content}
+              </HelpTooltip>
+            )}
+          </p>
           {description && <p className="text-xs text-muted-foreground mt-0.5">{description}</p>}
         </div>
-        <div className="flex-1 max-w-xs">{children}</div>
+        <div className={`flex-1 max-w-xs ${help ? 'min-w-[min(8rem,100%)]' : ''}`}>{children}</div>
       </div>
     </div>
   );

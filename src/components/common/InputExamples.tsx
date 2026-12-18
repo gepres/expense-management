@@ -50,6 +50,44 @@ export default function InputExamples() {
         </p>
       </div>
 
+      <section className="space-y-3">
+        <h2 className="text-2xl font-bold">Ayuda junto a la etiqueta</h2>
+        <p className="text-sm text-muted-foreground">
+          Toca el icono de información, pasa el puntero o usa Tab para leer la ayuda. Ciérrala con Escape o tocando fuera.
+        </p>
+        <CodePreview
+          title="InputRow · Tooltip"
+          classNamePreview="px-2 sm:px-6"
+          code={`<InputRow
+  label="Tipo de tarjeta"
+  icon={CreditCard}
+  help={{ id: 'tipo-ayuda', content: 'Débito usa tu saldo. Crédito usa una línea que pagas después.' }}
+>
+  <Select variant="ios" aria-label="Tipo de tarjeta" aria-describedby="tipo-ayuda">
+    <option value="">Sin especificar</option>
+    <option value="debit">Débito</option>
+    <option value="credit">Crédito</option>
+  </Select>
+</InputRow>`}
+        >
+          <div className="w-full max-w-md mx-auto">
+            <InputGroup>
+              <InputRow
+                label="Tipo de tarjeta"
+                icon={CreditCard}
+                help={{ id: 'tipo-ayuda', content: 'Débito usa tu saldo. Crédito usa una línea que pagas después.' }}
+              >
+                <Select variant="ios" aria-label="Tipo de tarjeta" aria-describedby="tipo-ayuda">
+                  <option value="">Sin especificar</option>
+                  <option value="debit">Débito</option>
+                  <option value="credit">Crédito</option>
+                </Select>
+              </InputRow>
+            </InputGroup>
+          </div>
+        </CodePreview>
+      </section>
+
       {/* ========== VARIANTES DE INPUT ========== */}
       <section className="space-y-6">
         <h2 className="text-2xl font-bold">Variantes de Input</h2>

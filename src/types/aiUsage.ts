@@ -9,6 +9,9 @@
  */
 
 export interface AiUsageBucketStat {
+  latencyMs?:number;
+  timedCalls?:number;
+  backupCalls?:number;
   tokens: number;
   calls: number;
   costUsd: number;
@@ -16,6 +19,14 @@ export interface AiUsageBucketStat {
 
 export interface AiUsageRollup {
   mes: string;
+  originalCostUsd?: number;
+  usageV2?: AiUsageRollup;
+  missingCalls?: number;
+  quotaUsed?: number;
+  byModel?: Record<string, AiUsageBucketStat>;
+  nonQuotaTokens?: number;
+  approximateCalls?: number;
+  unpricedCalls?: number;
   totalTokens: number;
   inputTokens: number;
   outputTokens: number;
@@ -96,6 +107,19 @@ export interface QuotaConfigResponse {
  * env/config). Espejo de `GET /api/ai-usage/models`.
  */
 export interface ModelGroup {
+  backup?: string;
+  options?: {model:string;rates:ModelGroup['rates']}[];
+  channel: 'web' | 'whatsapp';
+  rates: {
+    input?: number;
+    output?: number;
+    read?: number;
+    minute?: number;
+    audio?: number;
+    image?: number;
+    perImage?: number;
+  };
+  warning?: string;
   key: string;
   grupo: string;
   modelo: string;
@@ -105,6 +129,8 @@ export interface ModelGroup {
 }
 
 export interface ModelConfigResponse {
+  version?:number;
+  changes?: {version:number;at:string;from:string;to:string;key:string}[];
   groups: ModelGroup[];
   nota: string;
 }

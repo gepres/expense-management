@@ -35,6 +35,8 @@ export interface UsuarioFirestore {
   promoExpiresAt?: Timestamp | null;
   whatsappPhone?: string;
   whatsappLinkedAt?: Timestamp;
+  whatsappMetaPhone?: string | null;
+  whatsappMetaLinkedAt?: Timestamp | null;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
@@ -646,6 +648,8 @@ export type ErrorCode =
 
 export const ACCOUNT_TYPES = ['bank', 'savings', 'wallet', 'card', 'other'] as const;
 export type AccountType = (typeof ACCOUNT_TYPES)[number];
+export const CARD_TYPE_LABELS = { debit: 'Débito', credit: 'Crédito' } as const;
+export type CardType = keyof typeof CARD_TYPE_LABELS;
 
 export const ACCOUNT_STATUSES = ['active', 'archived'] as const;
 export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
@@ -701,6 +705,7 @@ export interface Account {
   userId: string;
   name: string;
   type: AccountType;
+  cardType?: CardType;
   bank?: string;
   /** Código ISO de la moneda (PEN, USD, …). Coincide con `Moneda` por ahora. */
   currency: string;
@@ -710,11 +715,12 @@ export interface Account {
   initialCashBalance: number;
   bankBalance: number;
   cashBalance: number;
+  reconciliation?: BalanceReference;
   /** Si suma al patrimonio total del Dashboard. */
   includeInTotal: boolean;
   isDefault: boolean;
   status: AccountStatus;
-  /** Solo para type=card. Modelo simple: saldo puede ser negativo. */
+  /** Informativo. También se conserva en tarjetas antiguas sin modalidad. */
   creditLimit?: number;
   /**
    * Datos de tarjeta cifrados (solo para type='card'). El número completo va
@@ -747,10 +753,30 @@ export interface EncryptedCardData {
   brand?: 'visa' | 'mastercard' | 'amex' | 'other';
 }
 
+export interface BalanceReference {
+  sequence?: number;
+  at: string;
+  previousBank: number;
+  previousCash: number;
+  bank: number;
+  cash: number;
+}
+
+export interface ReconciliationEntry extends BalanceReference {
+  sequence: number;
+  currency: string;
+}
+
+export interface ReconciliationPage {
+  items: ReconciliationEntry[];
+  nextBefore: number | null;
+}
+
 export interface AccountFirestore {
   userId: string;
   name: string;
   type: AccountType;
+  cardType?: CardType;
   bank?: string;
   currency: string;
   icon?: string;
@@ -759,6 +785,7 @@ export interface AccountFirestore {
   initialCashBalance: number;
   bankBalance: number;
   cashBalance: number;
+  reconciliation?: BalanceReference;
   includeInTotal: boolean;
   isDefault: boolean;
   status: AccountStatus;
@@ -771,6 +798,7 @@ export interface AccountFirestore {
 export interface CreateAccountDto {
   name: string;
   type: AccountType;
+  cardType?: CardType;
   bank?: string;
   currency: string;
   icon?: string;
@@ -783,7 +811,9 @@ export interface CreateAccountDto {
   cardData?: EncryptedCardData;
 }
 
-export type UpdateAccountDto = Partial<Omit<CreateAccountDto, 'currency'>> & {
+export type UpdateAccountDto = Partial<Omit<CreateAccountDto, 'currency' | 'cardType' | 'creditLimit'>> & {
+  cardType?: CardType | null;
+  creditLimit?: number | null;
   status?: AccountStatus;
 };
 

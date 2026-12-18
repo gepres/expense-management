@@ -156,14 +156,19 @@ export default function FormularioGastoProgramado({
   );
 
   // Vista previa de próxima ejecución
+  // El campo de hora recurrente está oculto cuando se elige una fecha única.
+  const horaProgramada = state.frecuencia === 'unica' && state.fechaUnica
+    ? state.fechaUnica.slice(11, 16)
+    : state.hora;
+
   const proximaPreview = useMemo(() => {
     try {
-      const fechaInicio = new Date(`${state.fechaInicio}T${state.hora}:00`);
+      const fechaInicio = new Date(`${state.fechaInicio}T${horaProgramada}:00`);
       if (isNaN(fechaInicio.getTime())) return null;
       const fechaUnica = state.fechaUnica ? new Date(state.fechaUnica) : undefined;
       return calcularProximaEjecucion({
         frecuencia: state.frecuencia,
-        hora: state.hora,
+        hora: horaProgramada,
         fechaInicio,
         diaEjecucion: state.diaEjecucion,
         ultimoDiaDelMes: state.ultimoDiaDelMes,
@@ -173,7 +178,7 @@ export default function FormularioGastoProgramado({
     } catch {
       return null;
     }
-  }, [state]);
+  }, [state, horaProgramada]);
 
   const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => {
     setState((prev) => ({ ...prev, [key]: value }));
@@ -191,7 +196,7 @@ export default function FormularioGastoProgramado({
 
       frecuencia: state.frecuencia,
       diaEjecucion:
-        state.frecuencia === 'semanal' || state.frecuencia === 'mensual'
+        state.frecuencia === 'semanal' || (state.frecuencia === 'mensual' && !state.ultimoDiaDelMes)
           ? state.diaEjecucion
           : undefined,
       ultimoDiaDelMes:
@@ -202,9 +207,9 @@ export default function FormularioGastoProgramado({
         state.frecuencia === 'unica' && state.fechaUnica
           ? new Date(state.fechaUnica).toISOString()
           : undefined,
-      hora: state.hora,
+      hora: horaProgramada,
       zonaHoraria: getZonaHorariaUsuario(),
-      fechaInicio: new Date(`${state.fechaInicio}T${state.hora}:00`).toISOString(),
+      fechaInicio: new Date(`${state.fechaInicio}T${horaProgramada}:00`).toISOString(),
       fechaFin: state.fechaFin
         ? new Date(`${state.fechaFin}T23:59:59`).toISOString()
         : undefined,

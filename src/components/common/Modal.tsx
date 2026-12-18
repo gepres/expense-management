@@ -4,7 +4,7 @@
  * Con soporte para gestos de deslizamiento en móvil
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
@@ -18,6 +18,7 @@ export interface ModalProps {
   showCloseButton?: boolean;
   closeOnBackdrop?: boolean;
   closeOnEscape?: boolean;
+  manageFocus?: boolean;
   footer?: React.ReactNode;
   className?: string;
 }
@@ -32,6 +33,7 @@ export default function Modal({
   showCloseButton = true,
   closeOnBackdrop = true,
   closeOnEscape = true,
+  manageFocus = false,
   footer,
   className = '',
 }: ModalProps) {
@@ -39,6 +41,41 @@ export default function Modal({
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState(0);
   const [dragOffset, setDragOffset] = useState(0);
+
+  useLayoutEffect(() => {
+    const panel = modalRef.current;
+    if (!manageFocus || !isOpen || !panel) return;
+    const trigger = document.activeElement;
+    panel.focus({ preventScroll: true });
+
+    function cycleFocus(event: KeyboardEvent) {
+      if (event.key !== 'Tab' || !panel) return;
+      const controls = Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          'button:enabled, input:enabled, select:enabled, textarea:enabled, summary, a[href], [tabindex="0"]',
+        ),
+      ).filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0);
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      const current = document.activeElement;
+      if (
+        !first ||
+        current === panel ||
+        !panel.contains(current) ||
+        current === (event.shiftKey ? first : last)
+      ) {
+        event.preventDefault();
+        ((event.shiftKey ? last : first) ?? panel).focus();
+      }
+    }
+    document.addEventListener('keydown', cycleFocus);
+    return () => {
+      document.removeEventListener('keydown', cycleFocus);
+      if (trigger instanceof HTMLElement && trigger.isConnected) {
+        trigger.focus({ preventScroll: true });
+      }
+    };
+  }, [isOpen, manageFocus]);
 
   // Handle escape key
   useEffect(() => {
@@ -134,6 +171,10 @@ export default function Modal({
     >
       <div
         ref={modalRef}
+        role={manageFocus ? 'dialog' : undefined}
+        aria-modal={manageFocus || undefined}
+        aria-label={manageFocus ? title : undefined}
+        tabIndex={manageFocus ? -1 : undefined}
         className={`
           bg-card w-full ${sizeClasses[size]}
           rounded-t-3xl sm:rounded-2xl
@@ -167,7 +208,7 @@ export default function Modal({
           <div className="sticky top-0 bg-card z-10 px-6 py-4 border-b border-border flex items-center justify-between shrink-0">
             <div className="flex-1 min-w-0">
               {title && (
-                <h2 className="text-xl font-bold text-foreground truncate">
+                <h2 className={`text-xl font-bold text-foreground ${manageFocus ? 'break-words' : 'truncate'}`}>
                   {title}
                 </h2>
               )}

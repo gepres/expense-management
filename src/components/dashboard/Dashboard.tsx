@@ -89,7 +89,7 @@ export default function Dashboard() {
     return `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, '0')}`;
   });
 
-  // Visibilidad de montos sensibles (Gastos / Presupuesto del Mes).
+  // Visibilidad de montos sensibles (gastos, presupuesto y efectivo).
   // Por defecto ocultos; se persiste la preferencia en localStorage.
   const [montosVisibles, setMontosVisibles] = useState(() => {
     if (typeof window === 'undefined') return false;
@@ -362,7 +362,7 @@ export default function Dashboard() {
                   ? 'text-amber-700 dark:text-amber-300'
                   : 'text-emerald-600 dark:text-emerald-400'
             }`}>
-              {formatMoney(efectivoFoco, monedaFoco)}
+              {maskMoney(efectivoFoco, monedaFoco)}
             </p>
             <p className="mt-3 text-xs text-muted-foreground">
               {activeAccounts.length === 0
@@ -380,7 +380,7 @@ export default function Dashboard() {
                     key={m}
                     className="px-2 py-1 rounded border border-border bg-background/50 text-muted-foreground"
                   >
-                    {formatMoney(efectivoPorMoneda[m], m)}
+                    {maskMoney(efectivoPorMoneda[m], m)}
                   </span>
                 ))}
               </div>

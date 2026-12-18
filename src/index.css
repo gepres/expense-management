@@ -65,6 +65,11 @@
     --ring: 30 33% 55%;
   }
 
+  /* Texto de los botones sobre los fondos beige de la ficha de cuenta. */
+  :root[data-palette='beige']:not(.dark) .account-summary {
+    --foreground: 32 34% 28%;
+  }
+
   .dark {
     /* Dark Mode - Colores mates y opacos */
     --background: 220 18% 12%;
