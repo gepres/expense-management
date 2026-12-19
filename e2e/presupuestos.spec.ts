@@ -1,4 +1,7 @@
 import { test, expect } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
+
+test.use({ storageState: fileURLToPath(new URL('./.auth/user.json', import.meta.url)) });
 
 /**
  * Tests E2E del módulo Presupuestos (Opción B — solo sub-reservas
@@ -14,11 +17,11 @@ import { test, expect } from '@playwright/test';
 test.describe('Presupuestos — UI', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/presupuestos');
-    await expect(page.locator('h1')).toContainText(/presupuestos/i, { timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Presupuestos', level: 1 })).toBeVisible();
   });
 
   test('debe mostrar el título y descripción Opción B', async ({ page }) => {
-    await expect(page.locator('h1')).toContainText(/presupuestos/i);
+    await expect(page.getByRole('heading', { name: 'Presupuestos', level: 1 })).toBeVisible();
     // Subtítulo refleja el modelo Opción B.
     await expect(
       page.getByText(/saldo de cada cuenta es tu presupuesto/i),
@@ -57,7 +60,9 @@ test.describe('Presupuestos — UI', () => {
     // El modal debe abrir (vía portal)
     await expect(page.getByText(/nuevo presupuesto/i)).toBeVisible({ timeout: 5_000 });
     // El select NO debe ofrecer "general" ni "efectivo (sub-reserva)"
-    const select = page.locator('select').first();
+    const select = page.getByRole('combobox').last();
+    await expect(select).toBeVisible();
+    await expect(select.locator('option').first()).toBeAttached();
     const options = await select.locator('option').allTextContents();
     expect(
       options.every((opt) => !opt.toLowerCase().includes('general')),
@@ -84,7 +89,7 @@ test.describe('Presupuestos — sin backend', () => {
     // Interceptar fetch al backend y simular fallo de red.
     await page.route('**/api/**', (route) => route.abort('failed'));
     await page.goto('/presupuestos');
-    await expect(page.locator('h1')).toContainText(/presupuestos/i, { timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Presupuestos', level: 1 })).toBeVisible();
     // Esperar a que el banner aparezca tras el primer fetch fallido
     await expect(
       page.getByText(/backend no disponible/i),

@@ -9,13 +9,14 @@ Tests End-to-End para la aplicación de Gestión de Gastos Personales usando Pla
 - `dashboard.spec.ts` — Páginas públicas, navegación, responsive, accesibilidad
 - `gastos.spec.ts` — Rutas protegidas, PWA, performance, tema
 
-### Tests Autenticados (cargan storageState desde `auth.setup.ts`)
-- `dashboard-authenticated.spec.ts` — Dashboard, navegación a páginas protegidas
+### Tests autenticados
+- `dashboard-authenticated.spec.ts` — Inicia sesión en cada prueba para comprobar el acceso y el cierre de sesión.
 - `cuentas.spec.ts` — Multi-cuenta: lista, modal Ingreso, transferir, formulario nueva, datos de tarjeta
 - `presupuestos.spec.ts` — Solo categorías (Opción B), panel "Máximo asignable", banner backend offline
 
 ### Setup
-- `auth.setup.ts` — Login one-shot que guarda `e2e/.auth/user.json`. Lo cargan los projects con `dependencies: ['setup']`
+- `auth.setup.ts` comprueba la redirección a `/` y el saludo. Guarda la sesión de Firebase con IndexedDB en `e2e/.auth/user.json`. Solo Cuentas y Presupuestos cargan ese archivo. Las pruebas públicas empiezan sin sesión.
+- Usa datos de prueba aislados. El servidor local en modo normal puede conectarse a producción. Para usar los emuladores configura un proyecto `demo-*`, inicia Auth en el puerto 9099 y Firestore en el 8080 y levanta la web en modo `whatsapp-test` con la API dirigida a una instancia local. No subas el archivo de sesión al repositorio.
 
 ## 🚀 Comandos Disponibles
 
@@ -132,32 +133,18 @@ npm run test:e2e
 
 ### Tests Autenticados
 
-Los tests autenticados usan un helper de login inline para máxima confiabilidad:
+En el dashboard se comprueba el acceso desde un navegador sin sesión. Para reutilizar la sesión en pruebas de Cuentas o Presupuestos, sigue el patrón de esos dos archivos.
 
 ```typescript
 import { test, expect } from '@playwright/test';
-import * as dotenv from 'dotenv';
 
-dotenv.config({ path: '.env.test' });
-
-const TEST_EMAIL = process.env.TEST_EMAIL || '';
-const TEST_PASSWORD = process.env.TEST_PASSWORD || '';
-
-async function doLogin(page: any) {
+test('accede al dashboard', async ({ page }) => {
   await page.goto('/login');
-  await page.fill('input[type="email"]', TEST_EMAIL);
-  await page.fill('input[type="password"]', TEST_PASSWORD);
+  await page.fill('input[type="email"]', process.env.TEST_EMAIL!);
+  await page.fill('input[type="password"]', process.env.TEST_PASSWORD!);
   await page.click('button[type="submit"]');
-  await page.waitForURL(/\/(dashboard)?/, { timeout: 10000 });
-  await page.waitForTimeout(2000); // Esperar que Firebase guarde el estado
-}
-
-test('mi test autenticado', async ({ page }) => {
-  await doLogin(page);
-
-  // Ahora puedes navegar a rutas protegidas
-  await page.goto('/dashboard');
-  await expect(page).toHaveURL(/\/dashboard/);
+  await expect(page).toHaveURL('/');
+  await expect(page.getByRole('heading', { name: /^Hola,/i })).toBeVisible();
 });
 ```
 
@@ -405,7 +392,7 @@ Los tests están divididos en dos categorías:
 - Configuración
 - Logout
 
-**Importante**: Los tests autenticados hacen login inline en cada test para máxima confiabilidad. Firebase usa IndexedDB para persistir autenticación, y el estado se mantiene entre navegaciones dentro del mismo test.
+**Importante**. Firebase guarda la sesión en IndexedDB. El archivo de estado generado en la preparación es privado. No lo compartas ni lo añadas a Git.
 
 ### Archivos Importantes
 
