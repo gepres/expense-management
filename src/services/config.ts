@@ -21,6 +21,7 @@ export type UpdateSubcategoryDto = Partial<Omit<CreateSubcategoryDto, 'id'>>;
 export interface Category {
   id: string;
   nombre: string;
+  isDefault?: boolean;
   icono?: string;
   color?: string;
   descripcion?: string;

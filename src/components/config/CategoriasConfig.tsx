@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react';
-import { ConfigService, type Category, type Subcategory } from '../../services/config';
+import { useState, useEffect, useCallback } from 'react';
+import { ConfigService, type Category, type Subcategory, type UpdateCategoryDto } from '../../services/config';
 import { useConfig } from '@context/ConfigContext';
 import { Plus, Edit2, Trash2, Save, X, ChevronRight, AlertTriangle } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -41,11 +41,7 @@ export default function CategoriasConfig() {
   const [loadingSubSave, setLoadingSubSave] = useState(false);
   const [loadingSubDelete, setLoadingSubDelete] = useState(false);
 
-  useEffect(() => {
-    loadCategories();
-  }, []);
-
-  const loadCategories = async () => {
+  const loadCategories = useCallback(async () => {
     try {
       const data = await ConfigService.getCategories();
       setCategories(data);
@@ -56,7 +52,11 @@ export default function CategoriasConfig() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [reloadCategories]);
+
+  useEffect(() => {
+    void loadCategories();
+  }, [loadCategories]);
 
   const openModal = (category?: Category) => {
     if (category) {
@@ -74,13 +74,7 @@ export default function CategoriasConfig() {
       setCatColor('#000000');
       setCatDescripcion('');
     }
-    // Reset subcategory form
-    setSubId('');
-    setSubNombre('');
-    setSubDescripcion('');
-    setSubSuggestionInput('');
-    setSubSuggestions([]);
-    setEditingSubcatId(null);
+    handleCancelEditSub();
 
     setIsModalOpen(true);
     setShowEmojiPicker(false);
@@ -105,7 +99,12 @@ export default function CategoriasConfig() {
 
   const handleSaveCategory = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!catNombre.trim()) return;
+    if (loadingSave || loadingSubSave || loadingSubDelete) return;
+    const nombre = catNombre.trim();
+    if (!nombre) {
+      toast.error('Ingresa el nombre de la categoría');
+      return;
+    }
     if (!editingCategory && !catId.trim()) {
       toast.error('El ID es obligatorio para nuevas categorías');
       return;
@@ -114,17 +113,30 @@ export default function CategoriasConfig() {
     try {
       setLoadingSave(true);
       if (editingCategory) {
-        await ConfigService.updateCategory(editingCategory.id, {
-          nombre: catNombre,
-          icono: catIcono,
-          color: catColor,
-          descripcion: catDescripcion
-        });
+        const current = editingCategory.subcategorias?.find(sub => sub.id === editingSubcatId);
+        const pendingSub = current
+          ? subNombre !== current.nombre || subDescripcion !== (current.descripcion ?? '') ||
+            subSuggestions.length !== (current.suggestions_ideas?.length ?? 0) ||
+            subSuggestions.some((tag, i) => tag !== current.suggestions_ideas?.[i]) || !!subSuggestionInput.trim()
+          : !!(subId || subNombre.trim() || subDescripcion.trim() || subSuggestions.length || subSuggestionInput.trim());
+        if (pendingSub && !(await handleSaveSubcategory())) return;
+
+        // Las subcategorías tienen su propia ruta. No reenviar la copia completa al cerrar.
+        const changes: UpdateCategoryDto = {};
+        if (nombre !== editingCategory.nombre) changes.nombre = nombre;
+        if (catIcono !== (editingCategory.icono || '')) changes.icono = catIcono;
+        if (catColor !== (editingCategory.color || '#000000')) changes.color = catColor;
+        if (catDescripcion !== (editingCategory.descripcion || '')) changes.descripcion = catDescripcion;
+        if (Object.keys(changes).length === 0) {
+          closeModal();
+          return;
+        }
+        await ConfigService.updateCategory(editingCategory.id, changes);
         toast.success('Categoría actualizada');
       } else {
         await ConfigService.createCategory({
           id: catId,
-          nombre: catNombre,
+          nombre,
           icono: catIcono,
           color: catColor,
           descripcion: catDescripcion
@@ -157,28 +169,29 @@ export default function CategoriasConfig() {
   };
 
   // Subcategories Handlers
-  const handleSaveSubcategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingCategory) return;
-    if (!subNombre.trim()) return;
+  const handleSaveSubcategory = async (): Promise<boolean> => {
+    if (!editingCategory || loadingSubSave) return false;
+    if (!subNombre.trim()) {
+      toast.error('Ingresa el nombre de la subcategoría');
+      return false;
+    }
     
     if (!editingSubcatId && !subId.trim()) {
       toast.error('El ID es obligatorio para nuevas subcategorías');
-      return;
+      return false;
     }
 
     try {
       setLoadingSubSave(true);
+      const pending = subSuggestionInput.trim();
+      const suggestions = pending && !subSuggestions.includes(pending)
+        ? [...subSuggestions, pending] : subSuggestions;
+      const fields = { nombre: subNombre.trim(), descripcion: subDescripcion, suggestions_ideas: suggestions };
       if (editingSubcatId) {
-        // Update
-        await ConfigService.updateSubcategory(editingCategory.id, editingSubcatId, {
-          nombre: subNombre,
-          descripcion: subDescripcion,
-          suggestions_ideas: subSuggestions.length > 0 ? subSuggestions : undefined
-        });
+        await ConfigService.updateSubcategory(editingCategory.id, editingSubcatId, fields);
 
         const updatedSubs = editingCategory.subcategorias?.map(sub =>
-          sub.id === editingSubcatId ? { ...sub, nombre: subNombre, descripcion: subDescripcion, suggestions_ideas: subSuggestions } : sub
+          sub.id === editingSubcatId ? { ...sub, ...fields } : sub
         );
         setEditingCategory({ ...editingCategory, subcategorias: updatedSubs });
         toast.success('Subcategoría actualizada');
@@ -186,9 +199,7 @@ export default function CategoriasConfig() {
         // Create
         const newSub = await ConfigService.createSubcategory(editingCategory.id, {
           id: subId,
-          nombre: subNombre,
-          descripcion: subDescripcion,
-          suggestions_ideas: subSuggestions.length > 0 ? subSuggestions : undefined
+          ...fields
         });
         const updatedCategory = {
           ...editingCategory,
@@ -198,17 +209,12 @@ export default function CategoriasConfig() {
         toast.success('Subcategoría agregada');
       }
 
-      // Reset form
-      setSubId('');
-      setSubNombre('');
-      setSubDescripcion('');
-      setSubSuggestionInput('');
-      setSubSuggestions([]);
-      setEditingSubcatId(null);
-
-      loadCategories();
+      handleCancelEditSub();
+      await loadCategories();
+      return true;
     } catch {
       toast.error('Error al guardar subcategoría');
+      return false;
     } finally {
       setLoadingSubSave(false);
     }
@@ -261,6 +267,7 @@ export default function CategoriasConfig() {
 
       const updatedSubs = editingCategory.subcategorias?.filter(sub => sub.id !== subcategoryToDelete);
       setEditingCategory({ ...editingCategory, subcategorias: updatedSubs });
+      if (editingSubcatId === subcategoryToDelete) handleCancelEditSub();
       toast.success('Subcategoría eliminada');
       setSubcategoryToDelete(null);
       loadCategories();
@@ -308,17 +315,21 @@ export default function CategoriasConfig() {
               </div>
               <div className="flex gap-1">
                 <button
+                  aria-label={`Editar categoría ${category.nombre}`}
                   onClick={() => openModal(category)}
                   className="p-2 text-muted-foreground hover:text-primary hover:bg-accent rounded"
                 >
                   <Edit2 className="h-4 w-4" />
                 </button>
-                <button
-                  onClick={() => setCategoryToDelete(category.id)}
-                  className="p-2 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                {!category.isDefault && (
+                  <button
+                    aria-label={`Eliminar categoría ${category.nombre}`}
+                    onClick={() => setCategoryToDelete(category.id)}
+                    className="p-2 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                )}
               </div>
             </div>
             
@@ -350,7 +361,7 @@ export default function CategoriasConfig() {
             type="submit"
             variant="primary"
             onClick={handleSaveCategory}
-            disabled={loadingSave}
+            disabled={loadingSave || loadingSubSave || loadingSubDelete}
             className="w-full"
           >
            <ContainerLoadingButton isLoading={loadingSave} loadingText="Guardando..." text="Guardar Cambios"/>
@@ -525,6 +536,7 @@ export default function CategoriasConfig() {
                                 {suggestion}
                                 <button
                                   type="button"
+                                  aria-label={`Quitar sugerencia ${suggestion}`}
                                   onClick={() => handleRemoveSuggestion(suggestion)}
                                   className="hover:text-destructive"
                                 >
@@ -549,6 +561,7 @@ export default function CategoriasConfig() {
                       <button
                         type="button"
                         onClick={handleSaveSubcategory}
+                        disabled={loadingSave || loadingSubSave || loadingSubDelete}
                         className="px-3 py-1.5 bg-secondary text-secondary-foreground rounded-md hover:bg-secondary/80 flex items-center gap-2 text-sm"
                       >
                         {/* {editingSubcatId ? <Save className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
@@ -586,12 +599,14 @@ export default function CategoriasConfig() {
                         
                         <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                           <button
+                            aria-label={`Editar subcategoría ${sub.nombre}`}
                             onClick={() => handleEditSubcategory(sub)}
                             className="p-1.5 text-muted-foreground hover:text-primary hover:bg-background rounded"
                           >
                             <Edit2 className="h-3.5 w-3.5" />
                           </button>
                           <button
+                            aria-label={`Eliminar subcategoría ${sub.nombre}`}
                             onClick={() => setSubcategoryToDelete(sub.id)}
                             className="p-1.5 text-muted-foreground hover:text-destructive hover:bg-background rounded"
                           >
