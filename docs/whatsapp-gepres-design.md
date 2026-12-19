@@ -8,12 +8,12 @@ El asistente pertenece a Gepres Design. Gastos es el servicio disponible para ge
 - **Foto** · [Avatar cuadrado para recorte circular](../public/gepres-asistente.png).
 - **Descripción** · Soy el asistente de Gepres Design. Con Gastos puedes registrar y consultar tus gastos por WhatsApp.
 - **Información breve** · Gestiona tus gastos desde WhatsApp. Escribe «ayuda» para empezar.
-- **Enlace de Gastos** · [Conectar mi WhatsApp](https://expense-app-gepres.web.app/configuracion?tab=whatsapp).
+- **Enlace de Gastos** · [Conectar mi WhatsApp](https://gastos.genaropretill.com/configuracion?tab=whatsapp).
 - **Categoría** · Se conservó Servicios profesionales.
 
 ## Publicación del 15 de diciembre de 2026
 
-Firebase Hosting sirve la versión `2b18f79c79c85d27` en el [sitio principal](https://expense-app-gepres.web.app/). La anterior fue `0c4f127ba29f9ed3`. Las reglas publicadas coinciden con `firestore.rules`. Se actualizaron `metaWebhook`, `processWhatsAppQueue` y `reprocessPendingQueue`. En esa fecha el receptor histórico de Twilio aún estaba activo.
+Firebase Hosting sirve la versión `2b18f79c79c85d27` en el [sitio principal](https://gastos.genaropretill.com/). La anterior fue `0c4f127ba29f9ed3`. Las reglas publicadas coinciden con `firestore.rules`. Se actualizaron `metaWebhook`, `processWhatsAppQueue` y `reprocessPendingQueue`. En esa fecha el receptor histórico de Twilio aún estaba activo.
 
 La API de Vercel usa el despliegue `dpl_Fjyn9WZsf1h8Ud9UnkLhFet7gZc6`. Para reproducirlo, conservar `WHATSAPP_PROVIDER=both` en la API y las funciones. Las funciones mantienen el identificador de la línea comercial y los secretos de los dos canales en Secret Manager. El acceso temporal del piloto se limita a su origen y vence el 22 de diciembre. Las variables de Vercel de esta publicación se definieron al desplegar.
 
