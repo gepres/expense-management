@@ -73,6 +73,11 @@ export default function ShoppingListDetail() {
     }
   }, [list]);
 
+  // Las listas guardan el ID de la categoría. Las anteriores guardaban el nombre.
+  const selectedCategory = list?.category
+    ? categories.find(c => c.id === list.category) ?? categories.find(c => c.nombre === list.category)
+    : undefined;
+
   const loadList = () => {
     if (!id) return;
     const data = ShoppingListService.getList(id);
@@ -162,6 +167,10 @@ export default function ShoppingListDetail() {
       );
       return;
     }
+    if (list.category && !selectedCategory) {
+      toast.error('La categoría de esta lista cambió o ya no existe. Elígela de nuevo');
+      return;
+    }
 
     setShowFinishModal(true);
   };
@@ -198,7 +207,7 @@ export default function ShoppingListDetail() {
         userId: usuario.id,
         accountId: cuenta.id,
         fecha: fechaHora,
-        categoria: list.category ? categories.find(c => c.nombre === list.category)?.id : 'alimentacion', // Default fallback
+        categoria: selectedCategory?.id ?? 'alimentacion', // Default fallback
         monto: totalChecked,
         moneda: cuenta.currency,
         descripcion: description,
@@ -339,30 +348,32 @@ export default function ShoppingListDetail() {
                     <Tag className="h-4 w-4" />
                   </div>
                   <select
-                    value={list.category || ''}
+                    aria-label="Categoría"
+                    value={selectedCategory?.id || ''}
                     onChange={(e) => handleUpdateList({ category: e.target.value, subcategory: '' })}
                     className={`bg-transparent text-sm w-full focus:outline-none appearance-none ${
-                      list.category ? 'text-foreground font-medium' : 'text-muted-foreground'
+                      selectedCategory ? 'text-foreground font-medium' : 'text-muted-foreground'
                     }`}
                     disabled={isArchived}
                   >
                     <option value="">Categoría</option>
                     {categories.map(cat => (
-                      <option key={cat.id} value={cat.nombre}>{cat.nombre}</option>
+                      <option key={cat.id} value={cat.id}>{cat.nombre}</option>
                     ))}
                   </select>
                 </div>
                 <div className="flex-1 p-3">
                   <select
+                    aria-label="Subcategoría"
                     value={list.subcategory || ''}
                     onChange={(e) => handleUpdateList({ subcategory: e.target.value })}
                     className={`bg-transparent text-sm w-full focus:outline-none appearance-none disabled:opacity-50 ${
                       list.subcategory ? 'text-foreground font-medium' : 'text-muted-foreground'
                     }`}
-                    disabled={!list.category || isArchived}
+                    disabled={!selectedCategory || isArchived}
                   >
                     <option value="">Subcategoría</option>
-                    {list.category && getSubcategories(categories.find(c => c.nombre === list.category)?.id || '').map(sub => (
+                    {selectedCategory && getSubcategories(selectedCategory.id).map(sub => (
                       <option key={sub.id} value={sub.id}>{sub.nombre}</option>
                     ))}
                   </select>
