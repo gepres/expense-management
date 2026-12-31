@@ -18,7 +18,7 @@ rules_version = '2';
 // - `receipts` actualmente NO tiene campo `userId` → reglas permisivas.
 //   Migrar para añadir `userId` y endurecer.
 // - `currencies` y otros catálogos en `users/{uid}/...` están cubiertos
-//   por la regla genérica `users/{uid}/{document=**}`.
+//   por la regla genérica `users/{uid}/{subcollection}/{document=**}`.
 // =============================================================================
 
 service cloud.firestore {
@@ -38,7 +38,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'admin';
     }
 
     function ownsResource() {
@@ -71,29 +71,35 @@ service cloud.firestore {
 
       // Crear: solo el propio user. Puede autoasignarse 'standard' o
       // 'promocional' (trial PRO de usuario nuevo); NUNCA 'pro'/'admin'.
-      // El vencimiento del trial lo valida el backend (Admin SDK), no las rules.
+      // El trial dura 15 días (PROMO_TRIAL_DAYS). Se admite uno más por si el
+      // reloj del dispositivo va adelantado.
       allow create: if isOwner(userId) &&
-        (!('role' in request.resource.data) ||
-          request.resource.data.role in ['standard', 'promocional']) &&
-        (!('proRequestStatus' in request.resource.data) || request.resource.data.proRequestStatus == 'none');
+        request.resource.data.get('role', 'standard') in ['standard', 'promocional'] &&
+        (request.resource.data.get('promoExpiresAt', null) == null ||
+          request.resource.data.promoExpiresAt <= request.time + duration.value(16, 'd')) &&
+        request.resource.data.get('proRequestStatus', 'none') == 'none';
 
       // Actualizar:
-      //  - Caso A: el propio user, sin cambiar role y solo poniendo proRequestStatus a 'pending' o igual
+      //  - Caso A: el propio user, sin tocar su plan (role y promoExpiresAt) y
+      //    solo poniendo proRequestStatus a 'pending'
       //  - Caso B: admin puede todo
       allow update: if isAdmin() || (
         isOwner(userId) &&
-        (!('role' in request.resource.data) ||
-          request.resource.data.role == resource.data.role ||
-          // Auto-degradado del trial vencido: promocional → standard.
-          // Solo "baja" — nunca permite escalar a pro/admin.
-          (resource.data.role == 'promocional' &&
-            request.resource.data.role == 'standard')
-        ) &&
-        (!('proRequestStatus' in request.resource.data) ||
-          request.resource.data.proRequestStatus == resource.data.proRequestStatus ||
-          request.resource.data.proRequestStatus == 'pending'
-        )
+        (!changesAny(['role', 'promoExpiresAt']) || endsOwnTrial()) &&
+        (!changesAny(['proRequestStatus']) || request.resource.data.proRequestStatus == 'pending')
       );
+
+      function changesAny(fields) {
+        return request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+      }
+
+      // Auto-degradado del trial vencido: promocional → standard.
+      // Solo "baja" — nunca permite escalar ni alargar el trial.
+      function endsOwnTrial() {
+        return resource.data.role == 'promocional' &&
+          request.resource.data.role == 'standard' &&
+          request.resource.data.get('promoExpiresAt', null) == null;
+      }
 
       // Borrar: solo admin (los users normales borran via backend que cascadea)
       allow delete: if isAdmin();
@@ -101,7 +107,9 @@ service cloud.firestore {
       // Subcolecciones del usuario (cualquier nivel de profundidad)
       // Cubre: profile, categories, paymentMethods, currencies, shortcuts,
       //        conversations, conversations/{cid}/messages, imports
-      match /{document=**} {
+      // El segmento {subcollection} es necesario: `/{document=**}` a solas
+      // también incluye el documento del usuario y anula las reglas de arriba.
+      match /{subcollection}/{document=**} {
         allow read, write: if isOwner(userId);
       }
     }
