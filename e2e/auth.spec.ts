@@ -96,16 +96,26 @@ test.describe('Autenticación', () => {
     await expect(googleButton.locator('svg')).toBeVisible();
   });
 
-  test.skip('debe deshabilitar botones mientras carga', async ({ page }) => {
-    // Test skip: Difícil de testear sin credenciales válidas
-    // El estado de carga solo aparece cuando realmente se está procesando el login
-
-    await page.fill('input[type="email"]', 'test@example.com');
-    await page.fill('input[type="password"]', 'password123');
-
-    const submitButton = page.locator('button[type="submit"]');
-
-    // Verificar que el botón no está deshabilitado antes de click
-    await expect(submitButton).toBeEnabled();
+  test('impide un segundo envío mientras Firebase procesa el acceso', async ({ page }) => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    await page.route('**/accounts:signInWithPassword**', async (route) => {
+      await pending;
+      await route.fulfill({ status: 400, json: { error: { message: 'INVALID_LOGIN_CREDENTIALS' } } });
+    });
+    await page.locator('input[type="email"]').fill('demo@example.test');
+    await page.locator('input[type="password"]').fill('demo-no-real');
+    const submit = page.locator('button[type="submit"]');
+    const started = page.waitForRequest('**/accounts:signInWithPassword**');
+    try {
+      await submit.click();
+      await started;
+      await expect(page.getByText('Cargando...', { exact: true })).toBeVisible();
+      await expect(submit).toBeHidden();
+      await expect(page.getByRole('button', { name: /google/i })).toBeHidden();
+    } finally {
+      finish();
+    }
+    await expect(submit).toBeEnabled();
   });
 });

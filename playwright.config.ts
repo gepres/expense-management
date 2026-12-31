@@ -80,7 +80,6 @@ export default defineConfig({
       name: 'chromium',
       use: { 
         ...devices['Desktop Chrome'],
-        storageState: 'e2e/.auth/user.json',
       },
       dependencies: ['setup'],
     },
@@ -89,7 +88,6 @@ export default defineConfig({
       name: 'firefox',
       use: { 
         ...devices['Desktop Firefox'],
-        storageState: 'e2e/.auth/user.json',
       },
       dependencies: ['setup'],
     },
@@ -98,7 +96,6 @@ export default defineConfig({
       name: 'webkit',
       use: { 
         ...devices['Desktop Safari'],
-        storageState: 'e2e/.auth/user.json',
       },
       dependencies: ['setup'],
     },
@@ -108,7 +105,6 @@ export default defineConfig({
       name: 'Mobile Chrome',
       use: { 
         ...devices['Pixel 5'],
-        storageState: 'e2e/.auth/user.json',
       },
       dependencies: ['setup'],
     },
@@ -116,7 +112,6 @@ export default defineConfig({
       name: 'Mobile Safari',
       use: { 
         ...devices['iPhone 12'],
-        storageState: 'e2e/.auth/user.json',
       },
       dependencies: ['setup'],
     },

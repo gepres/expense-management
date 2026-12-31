@@ -1,4 +1,7 @@
 import { test, expect } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
+
+test.use({ storageState: fileURLToPath(new URL('./.auth/user.json', import.meta.url)) });
 
 /**
  * Tests E2E del módulo Cuentas (multi-cuenta — Opción B).
@@ -19,11 +22,11 @@ test.describe('Cuentas — UI', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('/cuentas');
     // Esperar a que el listener cargue (skeleton fuera).
-    await expect(page.locator('h1')).toContainText(/cuentas/i, { timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Mis Cuentas', level: 1 })).toBeVisible();
   });
 
   test('debe mostrar la cabecera y botones principales', async ({ page }) => {
-    await expect(page.locator('h1')).toContainText(/cuentas/i);
+    await expect(page.getByRole('heading', { name: 'Mis Cuentas', level: 1 })).toBeVisible();
     // Botón de Ingreso (verde)
     await expect(page.getByRole('button', { name: /ingreso/i })).toBeVisible();
     // Botón de Transferir
@@ -36,7 +39,8 @@ test.describe('Cuentas — UI', () => {
     await page.getByRole('button', { name: /ingreso/i }).click();
     // El modal debe aparecer (renderizado vía portal a body)
     await expect(page.getByText(/registrar ingreso externo/i)).toBeVisible({ timeout: 5_000 });
-    // Cerrar
+    // En móvil, el aviso de Auth Emulator se superpone a los controles inferiores.
+    await page.addStyleTag({ content: '.firebase-emulator-warning { pointer-events: none; }' });
     await page.getByRole('button', { name: /cancelar/i }).click();
     await expect(page.getByText(/registrar ingreso externo/i)).not.toBeVisible();
   });
@@ -80,6 +84,7 @@ test.describe('Cuentas — formulario nueva', () => {
 
   test('disclaimer de seguridad presente', async ({ page }) => {
     await page.goto('/cuentas/nueva');
+    await expect(page.getByRole('heading', { name: 'Nueva cuenta', level: 1 })).toBeVisible();
     await expect(
       page.getByText(/cómo protegemos tus datos/i),
     ).toBeVisible({ timeout: 5_000 });
