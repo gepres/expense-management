@@ -24,6 +24,7 @@ export interface ShoppingList {
   // Metadata
   date: string; // YYYY-MM-DD
   time: string; // HH:mm
+  /** ID de la categoría. Las listas antiguas pueden conservar el nombre. */
   category?: string;
   subcategory?: string;
   currency: string;
